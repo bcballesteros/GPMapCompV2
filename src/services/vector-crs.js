@@ -37,6 +37,22 @@ export function geojsonProjection(crs) {
 
 const DEPTH = { Point: 0, MultiPoint: 1, LineString: 1, MultiLineString: 2, Polygon: 2, MultiPolygon: 3 };
 
+// OpenLayers can coerce malformed positions during projection. Check the
+// original JSON coordinates before attempting conversion.
+export function hasValidGeojsonCoordinates(geometry) {
+    if (geometry?.type === 'GeometryCollection') {
+        return Array.isArray(geometry.geometries) && geometry.geometries.every(hasValidGeojsonCoordinates);
+    }
+    if (!geometry || !Object.hasOwn(DEPTH, geometry.type)) return false;
+
+    const { coordinates } = geometry;
+    if (Array.isArray(coordinates) && coordinates.length === 0) return true;
+    const isValid = (positions, depth) => Array.isArray(positions) && (depth === 0
+        ? positions.length >= 2 && positions.every(Number.isFinite)
+        : positions.length > 0 && positions.every(child => isValid(child, depth - 1)));
+    return isValid(coordinates, DEPTH[geometry.type]);
+}
+
 /** Mutates the newly read geometry; preserves Z, multipart structure and ring order. */
 export function normalizeGeometry(geometry, projection, budget = { vertices: 0, maxVertices: Infinity }) {
     if (!geometry || !Object.hasOwn(DEPTH, geometry.type)) throw new Error('Null, empty or unsupported geometry; the entire table was rejected.');

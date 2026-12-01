@@ -1,3 +1,4 @@
+import { createEmpty, extend } from 'ol/extent.js';
 import { ensurePolygonSymbology, invalidatePolygonSymbology, getPolygonLegendDescriptors } from './polygon-symbology.js';
 import { eligibleOverlays, insertOrderedOverlay, prepareOrderedBasemap } from './overlay-order.js';
 import { invalidateSymbology } from './symbology-common.js';
@@ -252,13 +253,29 @@ export function removeManagedLayer(layerName) {
 }
 
 export function fitLayerToView(source) {
-    const extent = getZoomExtent(source);
-    if (extent && !ol.extent.isEmpty(extent)) {
-        getMap().getView().fit(extent, {
-            padding: DEFAULT_VIEW_PADDING,
-            duration: 800
-        });
+    fitMapExtent(getZoomExtent(source));
+}
+
+function fitMapExtent(extent, maxZoom) {
+    if (!extent) return;
+    getMap()?.getView()?.fit(extent, {
+        padding: DEFAULT_VIEW_PADDING,
+        duration: 800,
+        maxZoom
+    });
+}
+
+export function fitFeaturesToView(features) {
+    const combined = createEmpty();
+    for (const feature of features) {
+        const extent = normalizeExtent(feature.getGeometry()?.getExtent(), true);
+        if (extent) extend(combined, extent);
     }
+    if (ol.extent.isEmpty(combined)) return;
+
+    const [minX, minY, maxX, maxY] = combined;
+    const pointExtent = minX === maxX && minY === maxY;
+    fitMapExtent(combined, pointExtent ? 16 : undefined);
 }
 
 export function updateManagedLayerStyle(layerName, styleFactory) {

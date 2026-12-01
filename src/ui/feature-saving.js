@@ -122,22 +122,26 @@ export function saveSelectedFeatures() {
     }
 }
 
+export function showFeatureLoadResult(counts) {
+    const total = counts.annotations + counts.drawings + counts.measurements;
+    if (total === 0 && counts.skipped === 0) {
+        showToast('No Features Found', 'The selected file does not contain any saved features.', 'warning');
+    } else if (total === 0) {
+        showToast('Features Already Loaded', 'These features are already loaded.', 'info', 2800);
+    } else if (counts.skipped > 0) {
+        showToast('Features Loaded', `${total} new feature${total === 1 ? '' : 's'} loaded; ${counts.skipped} duplicate${counts.skipped === 1 ? '' : 's'} skipped.`, 'success', 3200);
+    } else {
+        showToast('Features Loaded', `${total} feature${total === 1 ? '' : 's'} loaded and ready to edit.`, 'success');
+    }
+}
+
 export function loadFeaturesFromFile(event) {
     const input = event.target;
     const file = input.files?.[0];
     if (!file) return;
 
     loadFeatureSaveFile(file)
-        .then((counts) => {
-            const total = counts.annotations + counts.drawings + counts.measurements;
-            if (total === 0) {
-                showToast('Features Already Loaded', 'These features are already loaded.', 'info', 2800);
-            } else if (counts.skipped > 0) {
-                showToast('Features Loaded', `${total} new feature${total === 1 ? '' : 's'} loaded; ${counts.skipped} duplicate${counts.skipped === 1 ? '' : 's'} skipped.`, 'success', 3200);
-            } else {
-                showToast('Features Loaded', `${total} feature${total === 1 ? '' : 's'} loaded and ready to edit.`, 'success');
-            }
-        })
+        .then(showFeatureLoadResult)
         .catch((error) => {
             showToast('Load Failed', error.message || 'The selected file could not be loaded.', 'error', 3500);
         })

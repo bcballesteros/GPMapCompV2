@@ -661,7 +661,7 @@
                     <select class="form-input" id="dataTypeSelect" onchange="updateDataSection()">
                         <option value="shapefile">Shapefile (.zip)</option>
                         <option value="kml">KML (.kml)</option>
-                        <option value="geojson">GeoJSON (.json)</option>
+                        <option value="geojson">GeoJSON (.geojson/.json)</option>
                         <option value="csv">CSV (.csv)</option>
                         <option value="geopackage">GeoPackage (.gpkg)</option>
                     </select>
@@ -685,10 +685,10 @@
                 </div>
 
                 <div id="geojsonSection" class="form-group" style="display: none;">
-                    <div class="form-label">Select GeoJSON File</div>
-                    <div class="upload-area" onclick="document.getElementById('geojsonInput').click()">
-                        <div class="upload-icon"><i class="fas fa-file-code"></i></div>
-                        <div class="upload-text">Click to upload GeoJSON file</div>
+                    <label class="form-label" for="geojsonInput">Select GeoJSON or Saved Features File</label>
+                    <div class="upload-area" role="button" tabindex="0" onclick="document.getElementById('geojsonInput').click()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
+                        <div class="upload-icon" aria-hidden="true"><i class="fas fa-file-code"></i></div>
+                        <div class="upload-text">Choose a GeoJSON file or a .json file created with Save Features</div>
                     </div>
                     <div id="geojsonFilePreview" class="file-preview">
                         <div class="file-preview-icon"><i class="fas fa-file-code"></i></div>
@@ -696,9 +696,10 @@
                             <div class="file-preview-name" id="geojsonFileName"></div>
                             <div class="file-preview-size" id="geojsonFileSize"></div>
                         </div>
-                        <button class="file-preview-clear" onclick="clearGeoJSONSelection()" title="Clear file" aria-label="Clear selected GeoJSON file">&times;</button>
+                        <button type="button" class="file-preview-clear" onclick="clearGeoJSONSelection()" title="Clear file" aria-label="Clear selected file">&times;</button>
                     </div>
                     <input type="file" id="geojsonInput" style="display: none;" accept=".json,.geojson" onchange="handleGeoJSONSelect(event)">
+                    <div id="geojsonFeedback" class="inline-feedback" role="status" aria-live="polite"></div>
                 </div>
 
                 <div id="kmlSection" class="form-group" style="display: none;">

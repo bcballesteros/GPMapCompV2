@@ -3,11 +3,13 @@ import ol from '../lib/ol.js';
 import { addVectorLayer, addWmsLayer, fitLayerToView } from '../map/layer-manager.js';
 import { getCurrentLayerData, getLayerRecord, getState, setCurrentLayerData, setCurrentLayerName } from '../state/store.js';
 import { formatFileSize } from '../utils/format.js';
-import { parseUploadFile } from '../services/shapefile-service.js';
+import { parseGeoJSONDataset, parseUploadFile, readGeoJSON } from '../services/shapefile-service.js';
+import { FEATURE_SAVE_FORMAT, restoreFeatureSaveDocument, validateFeatureSaveDocument } from '../services/feature-save-service.js';
 import { geojsonToOpenLayers } from '../utils/geo.js';
 import { createGpLayerConfig } from '../services/gp-service.js';
 import { createWmsLayerConfig } from '../services/wms-service.js';
 import { addLayerItem, removeLayerItem } from '../ui/layers-panel.js';
+import { showFeatureLoadResult } from '../ui/feature-saving.js';
 import { closeModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
 import { GEOPORTAL_WMS_URL, WMS_URL } from '../config/constants.js';
@@ -22,6 +24,7 @@ let gpSearchDebounceId = null;
 let gpHighlightedLayerIndex = -1;
 const GP_SEARCH_DEBOUNCE_MS = 180;
 let uploadBusy = false;
+let geojsonSelection = null;
 let gpkgSession = null;
 let gpkgRequestId = 0;
 let gpkgDiscovering = false;
@@ -186,17 +189,54 @@ export function handleFileSelect(event) {
     applyDefaultLayerName(file);
 }
 
-export function handleGeoJSONSelect(event) {
+function geojsonFeedback(message = '', state = '') {
+    const element = document.getElementById('geojsonFeedback');
+    if (element) {
+        element.textContent = message;
+        element.dataset.state = state;
+    }
+}
+
+function updateUploadLayerOptions(dataType) {
+    const isFeatureSave = dataType === 'geojson' && Boolean(geojsonSelection?.featureSaveDocument);
+    document.getElementById('layerName').closest('.form-group').style.display =
+        dataType === 'geopackage' || isFeatureSave ? 'none' : 'block';
+    document.getElementById('layerColor').closest('.form-group').style.display = isFeatureSave ? 'none' : 'block';
+}
+
+export async function handleGeoJSONSelect(event) {
+    if (uploadBusy) return;
     const file = event.target.files[0];
     if (!file) {
+        clearGeoJSONSelection();
         return;
     }
 
+    const selection = { file, type: 'geojson' };
+    geojsonSelection = selection;
+    setCurrentLayerData(selection);
+    updateUploadLayerOptions('geojson');
     document.getElementById('geojsonFileName').textContent = file.name;
     document.getElementById('geojsonFileSize').textContent = formatFileSize(file.size);
     document.getElementById('geojsonFilePreview').classList.add('active');
-    setCurrentLayerData({ file, type: 'geojson' });
-    applyDefaultLayerName(file);
+    geojsonFeedback('Inspecting file…');
+
+    try {
+        const raw = await readGeoJSON(file);
+        if (geojsonSelection !== selection) return;
+        if (raw?.format === FEATURE_SAVE_FORMAT) {
+            selection.featureSaveDocument = validateFeatureSaveDocument(raw);
+            geojsonFeedback('Saved Features file ready. Select Upload to restore its features.');
+        } else {
+            selection.vectorDataset = parseGeoJSONDataset(raw);
+            geojsonFeedback();
+            if (getCurrentLayerData() === selection) applyDefaultLayerName(file);
+        }
+        if (getCurrentLayerData() === selection) updateUploadLayerOptions('geojson');
+    } catch (error) {
+        if (geojsonSelection !== selection) return;
+        geojsonFeedback(error.message || 'The selected file could not be read.', 'warning');
+    }
 }
 
 export function handleKmlSelect(event) {
@@ -232,9 +272,12 @@ export function clearFileSelection() {
 }
 
 export function clearGeoJSONSelection() {
+    geojsonSelection = null;
     document.getElementById('geojsonInput').value = '';
     document.getElementById('geojsonFilePreview').classList.remove('active');
-    setCurrentLayerData(null);
+    geojsonFeedback();
+    if (getCurrentLayerData()?.type === 'geojson') setCurrentLayerData(null);
+    updateUploadLayerOptions(document.getElementById('dataTypeSelect').value);
 }
 
 export function clearKmlSelection() {
@@ -253,10 +296,15 @@ export function updateDataSection() {
     const dataType = document.getElementById('dataTypeSelect').value;
     if (dataType !== 'geopackage') clearGeoPackageSelection();
     if (getCurrentLayerData()?.type !== dataType) {
-        const inputId = { shapefile: 'fileInput', geojson: 'geojsonInput', kml: 'kmlInput', csv: 'csvInput' }[dataType];
-        const file = document.getElementById(inputId)?.files?.[0];
-        setCurrentLayerData(file ? { file, type: dataType } : null);
-        if (file) applyDefaultLayerName(file);
+        if (dataType === 'geojson') {
+            setCurrentLayerData(geojsonSelection);
+            if (geojsonSelection?.vectorDataset) applyDefaultLayerName(geojsonSelection.file);
+        } else {
+            const inputId = { shapefile: 'fileInput', kml: 'kmlInput', csv: 'csvInput' }[dataType];
+            const file = document.getElementById(inputId)?.files?.[0];
+            setCurrentLayerData(file ? { file, type: dataType } : null);
+            if (file) applyDefaultLayerName(file);
+        }
     }
 
     document.getElementById('shapefileSection').style.display = dataType === 'shapefile' ? 'block' : 'none';
@@ -264,7 +312,7 @@ export function updateDataSection() {
     document.getElementById('kmlSection').style.display = dataType === 'kml' ? 'block' : 'none';
     document.getElementById('csvSection').style.display = dataType === 'csv' ? 'block' : 'none';
     document.getElementById('gpkgSection').style.display = dataType === 'geopackage' ? 'block' : 'none';
-    document.getElementById('layerName').closest('.form-group').style.display = dataType === 'geopackage' ? 'none' : 'block';
+    updateUploadLayerOptions(dataType);
 }
 
 export async function submitUpload() {
@@ -274,6 +322,10 @@ export async function submitUpload() {
         showToast('No File Selected', 'Select a file before uploading.', 'warning');
         return;
     }
+    if (currentLayerData.type === 'geojson' && (
+        !document.getElementById('uploadModal').classList.contains('visible')
+        || (!currentLayerData.vectorDataset && !currentLayerData.featureSaveDocument)
+    )) return;
 
     const enteredLayerName = document.getElementById('layerName').value.trim();
     const layerName = makeUniqueLayerName(enteredLayerName || formatLayerNameFromFileName(currentLayerData.file?.name) || DEFAULT_LAYER_NAME);
@@ -323,7 +375,16 @@ export async function submitUpload() {
             showToast('Layers Added', `${added.length} GeoPackage vector layer(s) added.`, 'success');
             return;
         }
-        const { geojson, features, sourceCrs, sourceCrsDetected } = await parseUploadFile(currentLayerData);
+        if (currentLayerData.featureSaveDocument) {
+            const counts = restoreFeatureSaveDocument(currentLayerData.featureSaveDocument);
+            clearGeoJSONSelection();
+            closeModal('uploadModal');
+            showFeatureLoadResult(counts);
+            return;
+        }
+
+        const { geojson, features, sourceCrs, sourceCrsDetected } =
+            currentLayerData.vectorDataset ?? await parseUploadFile(currentLayerData);
         if (features.length === 0) {
             showToast('No Features Found', 'The selected file did not contain any usable features.', 'warning');
             return;
@@ -358,7 +419,9 @@ export async function submitUpload() {
 
 export function initializeUploadForm() {
     window.addEventListener('gpmap:modalchange', event => {
-        if (event.detail?.modalId === 'uploadModal' && !event.detail.isOpen) clearGeoPackageSelection();
+        if (event.detail?.modalId !== 'uploadModal' || event.detail.isOpen) return;
+        clearGeoPackageSelection();
+        if (geojsonSelection) clearGeoJSONSelection();
     });
     const layerNameInput = document.getElementById('layerName');
     if (!layerNameInput) {

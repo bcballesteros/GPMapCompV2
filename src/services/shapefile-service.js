@@ -2,7 +2,7 @@ import shp from 'shpjs';
 import { iter } from 'but-unzip';
 import ol from '../lib/ol.js';
 import { geojsonToOpenLayers } from '../utils/geo.js';
-import { normalizeDeclaredGeojson } from './vector-crs.js';
+import { hasValidGeojsonCoordinates, normalizeDeclaredGeojson } from './vector-crs.js';
 
 export async function readShapefile(file) {
     const arrayBuffer = await file.arrayBuffer();
@@ -14,7 +14,11 @@ export async function readShapefile(file) {
 
 export async function readGeoJSON(file) {
     const text = await file.text();
-    return JSON.parse(text);
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw new Error('The selected file is not valid JSON.');
+    }
 }
 
 export async function readKml(file) {
@@ -224,6 +228,44 @@ function normalizeGeojson(raw) {
     return raw;
 }
 
+export function parseGeoJSONDataset(raw) {
+    const isCollection = (value) => value?.type === 'FeatureCollection' && Array.isArray(value.features);
+    let geojson = raw;
+    if (Array.isArray(raw) ? raw.every(isCollection) : isCollection(raw)) {
+        geojson = normalizeGeojson(raw);
+    } else if (raw?.type === 'Feature' || hasValidGeojsonCoordinates(raw)) {
+        geojson = {
+            type: 'FeatureCollection',
+            features: [raw.type === 'Feature' ? raw : { type: 'Feature', geometry: raw, properties: {} }]
+        };
+    } else {
+        throw new Error('Select a GeoJSON file or a JSON file created with Save Features.');
+    }
+    if (!geojson.features.every(feature => feature?.type === 'Feature'
+        && (feature.geometry === null || hasValidGeojsonCoordinates(feature.geometry)))) {
+        throw new Error('The GeoJSON contains an invalid feature or geometry.');
+    }
+
+    const sourceCrsMetadata = detectGeojsonCrs(raw);
+    sourceCrsMetadata.sourceCrs = normalizeDeclaredGeojson(raw);
+    const dataset = prepareVectorDataset(geojson, sourceCrsMetadata);
+    if (dataset.features.length !== geojson.features.length) {
+        throw new Error('The GeoJSON contains features that could not be read.');
+    }
+    return dataset;
+}
+
+function prepareVectorDataset(geojson, sourceCrsMetadata) {
+    return {
+        geojson,
+        features: geojsonToOpenLayers(geojson),
+        sourceCrs: sourceCrsMetadata?.sourceCrs || 'Unknown CRS',
+        sourceCrsDetected: Boolean(sourceCrsMetadata?.sourceCrsDetected),
+        normalizedCrs: 'EPSG:4326',
+        mapCrs: 'EPSG:3857'
+    };
+}
+
 export async function parseUploadFile(layerData) {
     let raw;
     let sourceCrsMetadata;
@@ -232,10 +274,7 @@ export async function parseUploadFile(layerData) {
         ({ raw, sourceCrs: sourceCrsMetadata } = await readShapefile(layerData.file));
         break;
     case 'geojson':
-        raw = await readGeoJSON(layerData.file);
-        sourceCrsMetadata = detectGeojsonCrs(raw);
-        sourceCrsMetadata.sourceCrs = normalizeDeclaredGeojson(raw);
-        break;
+        return parseGeoJSONDataset(await readGeoJSON(layerData.file));
     case 'kml':
         raw = await readKml(layerData.file);
         sourceCrsMetadata = { sourceCrs: 'EPSG:4326', sourceCrsDetected: true };
@@ -248,14 +287,5 @@ export async function parseUploadFile(layerData) {
         throw new Error(`Unsupported upload type: ${layerData.type}`);
     }
 
-    const geojson = normalizeGeojson(raw);
-
-    return {
-        geojson,
-        features: geojsonToOpenLayers(geojson),
-        sourceCrs: sourceCrsMetadata?.sourceCrs || 'Unknown CRS',
-        sourceCrsDetected: Boolean(sourceCrsMetadata?.sourceCrsDetected),
-        normalizedCrs: 'EPSG:4326',
-        mapCrs: 'EPSG:3857'
-    };
+    return prepareVectorDataset(normalizeGeojson(raw), sourceCrsMetadata);
 }

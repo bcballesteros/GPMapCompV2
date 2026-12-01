@@ -131,9 +131,11 @@ GPMapCompV2 is built using modern web technologies for performance, maintainabil
 ### Vector Data
 
 - Shapefile (.shp)
-- GeoJSON (.geojson)
+- GeoJSON (.geojson or .json)
 - Keyhole Markup Language (KML)
 - Comma-Separated Values (CSV)
+
+In Upload Dataset, the GeoJSON format also accepts .json files created with Save Features. Choose Upload to restore annotations, drawings, and measurements to the map.
 
 ### Raster Data
 

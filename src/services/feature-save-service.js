@@ -1,6 +1,7 @@
 import ol from '../lib/ol.js';
 import { getMap } from '../state/store.js';
 import { getFeatureSavingCollections, restoreFeatureSavingCollections } from '../tools/annotation-tool.js';
+import { fitFeaturesToView } from '../map/layer-manager.js';
 
 export const FEATURE_SAVE_FORMAT = 'GPMapCompV2.FeatureSave';
 export const FEATURE_SAVE_APPLICATION = 'GPMapCompV2';
@@ -339,6 +340,11 @@ export function restoreFeatureSaveDocument(document) {
     };
 
     restoreFeatureSavingCollections(restored);
+    try {
+        fitFeaturesToView([...restored.annotations, ...restored.drawings, ...restored.measurements]);
+    } catch (error) {
+        console.warn('Could not fit the map to the restored features:', error);
+    }
     return {
         annotations: restored.annotations.length,
         drawings: restored.drawings.length,
