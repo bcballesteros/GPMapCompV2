@@ -15,6 +15,15 @@ export function properties(feature) {
 
 export function invalidateSymbology(record) { runtime.delete(record); }
 
+export function importedStyleFormat(config) {
+    const type = config?.provenance?.type;
+    return type === 'sld' || type === 'qml' ? type : null;
+}
+
+export function importedLegendCategories(config) {
+    return config.categories.filter(category => category.enabled !== false);
+}
+
 export function getSymbologyRuntime(record) {
     let state = runtime.get(record);
     if (!state) {
@@ -28,8 +37,12 @@ export function getSymbologyRuntime(record) {
 export function resolveCategory(record, feature) {
     const config = record.symbology;
     if (config.mode === 'single') return config.single;
-    if (!config.attribute) return config.provenance.type === 'sld' ? config.categories[0] : config.unmapped;
+    if (!config.attribute) return importedStyleFormat(config) ? config.categories[0] : config.unmapped;
     const key = categoryKey((feature?.get ? feature.get(config.attribute) : properties(feature)[config.attribute]));
+    if (importedStyleFormat(config) === 'qml') {
+        const categories = getSymbologyRuntime(record).categories;
+        return categories.get(key) ?? categories.get('qml:default') ?? config.unmapped;
+    }
     return key === 'missing' ? config.missing : getSymbologyRuntime(record).categories.get(key) || config.unmapped;
 }
 
@@ -65,6 +78,7 @@ export function inspectImportedMatches(record) {
 }
 
 export function prepareImportedCategories(record, parsed) {
+    if (parsed.format === 'qml') return prepareQmlCategories(record, parsed);
     const features = record.source?.getFeatures?.() || record.features || [];
     const counts = new Map();
     const types = new Set();
@@ -104,4 +118,50 @@ export function prepareImportedCategories(record, parsed) {
     const unmatchedFeatures = features.length - matched;
     const unmatchedRules = categories.filter(category => !category.count).length;
     return { categories, report: { ruleCount: categories.length, matchedFeatures: matched, unmatchedFeatures, unmatchedRules } };
+}
+
+function prepareQmlCategories(record, { attribute, rules }) {
+    const features = record.source?.getFeatures?.() || record.features || [];
+    const counts = new Map();
+    const types = new Set();
+    let present = false;
+    for (const feature of features) {
+        if (!attribute) break;
+        const props = properties(feature);
+        const hasField = Object.hasOwn(props, attribute) && attribute !== feature?.getGeometryName?.();
+        if (hasField) present = true;
+        const value = hasField ? props[attribute] : undefined;
+        const key = categoryKey(value);
+        if (key === 'unmapped') throw new Error(`Incompatible QML field "${attribute}": use scalar values.`);
+        if (key !== 'missing') types.add(typeof value);
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    if (attribute && !present) throw new Error(`QML field "${attribute}" is missing. Choose an existing dataset field, without expressions.`);
+    if (types.size > 1) throw new Error(`QML field "${attribute}" has mixed value types. Use a field with one scalar type.`);
+    const [type] = types;
+    const keys = new Set();
+    let ordinaryCount = 0;
+    const categories = rules.map((rule, order) => {
+        let value = rule.literal;
+        if (rule.legacy && type === 'number' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) value = Number(value);
+        else if (rule.legacy && type === 'boolean' && ['true', 'false'].includes(value)) value = value === 'true';
+        const id = !attribute ? 'qml:all' : rule.fallback ? 'qml:default' : categoryKey(value);
+        if (id === 'unmapped' || (attribute && !rule.fallback && type && typeof value !== type)) {
+            throw new Error(`QML category "${rule.label}" is incompatible with field "${attribute}".`);
+        }
+        if (keys.has(id)) throw new Error(`Duplicate or ambiguous QML category "${rule.label}". Use unique values and one default.`);
+        keys.add(id);
+        const count = attribute ? counts.get(id) || 0 : features.length;
+        if (!rule.fallback) ordinaryCount += count;
+        return { id, value, label: rule.label, order, count, enabled: rule.enabled, symbolizers: structuredClone(rule.symbolizers) };
+    });
+    const fallback = categories.find(category => category.id === 'qml:default');
+    if (attribute && categories.some(category => category !== fallback) && !ordinaryCount) {
+        throw new Error('No QML category values match this dataset. Check the field and category values in QGIS.');
+    }
+    if (fallback) fallback.count = features.length - ordinaryCount;
+    const matchedFeatures = categories.reduce((sum, category) => sum + category.count, 0);
+    const disabledFeatures = categories.reduce((sum, category) => sum + (category.enabled ? 0 : category.count), 0);
+    return { categories, report: { ruleCount: categories.length, matchedFeatures, disabledFeatures, fallbackFeatures: fallback?.count ?? 0,
+        unmatchedFeatures: features.length - matchedFeatures, unmatchedRules: categories.filter(category => !category.count).length } };
 }

@@ -82,12 +82,12 @@ export async function verifyVectorSld({ assert, reject, change }) {
                 const transfer = new DataTransfer(); transfer.items.add(new File([text], filename)); input.files = transfer.files;
                 input.dispatchEvent(new Event('change', { bubbles: true }));
                 const deadline = Date.now() + 3000;
-                while (button.disabled && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
-                assert(!button.disabled, 'Import completes');
+                while (button.hasAttribute('aria-busy') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+                assert(!button.hasAttribute('aria-busy'), 'Import completes');
             };
             let opened = false;
             input.addEventListener('click', event => { event.preventDefault(); opened = true; });
-            button.click(); assert(opened && input.accept === '.sld', `${type} optional file picker`);
+            button.click(); assert(opened && input.accept === '.sld,.qml', `${type} style file picker`);
             const manualStyle = r.layer.getStyleFunction()(features[0])[0];
             await upload(xml);
             assert(status.dataset.error === 'false' && status.textContent.includes('2 matched') && status.textContent.includes('2 unmatched'), `${type} import diagnostics`);

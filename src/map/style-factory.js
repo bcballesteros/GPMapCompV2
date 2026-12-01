@@ -1,4 +1,4 @@
-import { getPolygonRuntime, resolvePolygonCategory, resolvePolygonSymbols } from './polygon-symbology.js';
+import { getPolygonRuntime, resolvePolygonCategories, resolvePolygonSymbols } from './polygon-symbology.js';
 import { getImportedVectorStyles, isImportedVectorStyle } from './vector-sld-symbology.js';
 import { createImportedVectorStyle } from './vector-sld-style.js';
 import { getPolygonPatternDescriptor, polygonPaintColor } from './polygon-patterns.js';
@@ -347,9 +347,25 @@ function applyStrokeToSvgDataUrl(src, strokeColor, strokeWidth, basePx) {
     return `data:image/svg+xml;utf8,${encodedSvg}`;
 }
 
+export function createPolygonFeatureStyle(symbol, color, highlighted = false) {
+    return new ol.style.Style({
+        zIndex: symbol.pass,
+        fill: !symbol.fillEnabled ? null : new ol.style.Fill({ color: symbol.pattern
+            ? getPolygonPatternDescriptor(symbol.pattern, symbol.opacity * symbol.fillOpacity)
+            : polygonPaintColor(symbol.fillColor || color, symbol.opacity * symbol.fillOpacity) }),
+        stroke: !symbol.stroke.enabled ? null : new ol.style.Stroke({
+            color: highlighted ? 'rgba(255, 223, 0, 0.9)'
+                : polygonPaintColor(symbol.stroke.color, symbol.opacity * symbol.stroke.opacity),
+            width: highlighted ? Math.max(symbol.stroke.width + 2, 4) : symbol.stroke.width,
+            lineJoin: symbol.stroke.lineJoin
+        })
+    });
+}
+
 export function createManagedFeatureStyles(record, feature, options = {}) {
     const labelsEnabled = options.labelsEnabled ?? record.labelsVisible;
     const styles = [];
+    let labelZIndex;
 
     if (isImportedVectorStyle(record)) {
         styles.push(...getImportedVectorStyles(record, feature, createImportedVectorStyle, Boolean(options.isHighlighted)));
@@ -384,24 +400,20 @@ export function createManagedFeatureStyles(record, feature, options = {}) {
             ));
         }
     } else if (record.isPolygonLayer) {
-        const category = resolvePolygonCategory(record, feature);
-        const symbols = resolvePolygonSymbols(record, category);
-        const key = JSON.stringify([category.id || 'single', symbols, Boolean(options.isHighlighted)]);
-        const cache = getPolygonRuntime(record).styles;
-        let style = cache.get(key);
-        if (!style) {
-            style = symbols.map(symbol => new ol.style.Style({
-                fill: !symbol.fillEnabled ? null : new ol.style.Fill({ color: symbol.pattern
-                    ? getPolygonPatternDescriptor(symbol.pattern, symbol.opacity * symbol.fillOpacity)
-                    : polygonPaintColor(symbol.fillColor || record.color, symbol.opacity * symbol.fillOpacity) }),
-                stroke: !symbol.stroke.enabled ? null : new ol.style.Stroke({
-                    color: options.isHighlighted ? 'rgba(255, 223, 0, 0.9)'
-                        : polygonPaintColor(symbol.stroke.color, symbol.opacity * symbol.stroke.opacity),
-                    width: options.isHighlighted ? Math.max(symbol.stroke.width + 2, 4) : symbol.stroke.width })
-            }));
-            cache.set(key, style);
+        const runtime = getPolygonRuntime(record);
+        labelZIndex = runtime.labelZIndex;
+        const highlighted = Boolean(options.isHighlighted);
+        for (const category of resolvePolygonCategories(record, feature, runtime)) {
+            const symbols = runtime.rules ? null : resolvePolygonSymbols(record, category);
+            const key = JSON.stringify([category.id || 'single', symbols ?? record.opacity, highlighted]);
+            let compiled = runtime.styles.get(key);
+            if (!compiled) {
+                compiled = (symbols ?? resolvePolygonSymbols(record, category))
+                    .map(symbol => createPolygonFeatureStyle(symbol, record.color, highlighted));
+                runtime.styles.set(key, compiled);
+            }
+            styles.push(...compiled);
         }
-        styles.push(...style);
     } else {
         const strokeWidth = record.lineStrokeWidth;
         const colorOptions = {};
@@ -419,7 +431,9 @@ export function createManagedFeatureStyles(record, feature, options = {}) {
     if (labelsEnabled) {
         const labelText = getFeatureLabelText(feature, record.labelField);
         if (labelText) {
-            styles.push(createLabelStyle(labelText));
+            const label = createLabelStyle(labelText);
+            if (labelZIndex != null) label.setZIndex(labelZIndex);
+            styles.push(label);
         }
     }
 

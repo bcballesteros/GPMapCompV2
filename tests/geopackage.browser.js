@@ -94,10 +94,10 @@ async function runGeoPackageBrowser(fixtures) {
         ['Land Use', '<PolygonSymbolizer><Fill><CssParameter name="fill">#00aa00</CssParameter></Fill></PolygonSymbolizer>']
     ]) {
         const item = findItem(name);
-        const input = item.querySelector('input[accept=".sld"]');
+        const input = item.querySelector('input[accept=".sld,.qml"]');
         const transfer = new DataTransfer(); transfer.items.add(new File([sld(symbolizer)], 'category.sld'));
         input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true }));
-        await wait(() => !item.querySelector('.vector-sld-import, .polygon-sld-import').disabled, 'SLD import');
+        await wait(() => !item.querySelector('.vector-sld-import, .polygon-sld-import').hasAttribute('aria-busy'), 'SLD import');
         const status = item.querySelector('.polygon-sld-status');
         assert(status?.dataset.error !== 'true', `SLD import ${name}: ${status?.textContent}`);
         assert(item.textContent.includes('Category A'), `Shared legend for ${name}`);

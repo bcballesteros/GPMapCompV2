@@ -11,7 +11,9 @@ export function renderPolygonLegendSymbol(container, symbols) {
     svg.setAttribute('aria-hidden', 'true');
     const defs = element('defs');
     svg.appendChild(defs);
-    for (const symbol of symbols) {
+    const ordered = symbols.some(symbol => symbol.pass !== undefined)
+        ? symbols.slice().sort((a, b) => (a.pass ?? 0) - (b.pass ?? 0)) : symbols;
+    for (const symbol of ordered) {
         const polygon = element('polygon');
         polygon.setAttribute('points', '4,5 23,2 29,17 12,22 2,16');
         let fill = symbol.fillEnabled ? symbol.fillColor : 'none';
@@ -34,6 +36,7 @@ export function renderPolygonLegendSymbol(container, symbols) {
         polygon.setAttribute('fill-opacity', symbol.fillOpacity * symbol.opacity);
         polygon.setAttribute('stroke', symbol.stroke.enabled ? symbol.stroke.color : 'none');
         polygon.setAttribute('stroke-width', symbol.stroke.width);
+        if (symbol.stroke.lineJoin) polygon.setAttribute('stroke-linejoin', symbol.stroke.lineJoin);
         // Match map per-paint alpha, including where boundary and fill overlap.
         polygon.setAttribute('stroke-opacity', symbol.stroke.opacity * symbol.opacity);
         svg.appendChild(polygon);

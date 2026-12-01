@@ -84,12 +84,13 @@ window.fixtureReady = Promise.resolve(async () => {
         const transfer = new DataTransfer(); transfer.items.add(new File([text], name, { type: 'application/vnd.ogc.sld+xml' }));
         input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true }));
         const deadline = Date.now() + 5000;
-        while (item.querySelector('.polygon-sld-import').disabled && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
-        assert(!item.querySelector('.polygon-sld-import').disabled, 'Import completed');
+        const button = item.querySelector('.polygon-sld-import');
+        while (button.hasAttribute('aria-busy') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+        assert(!button.hasAttribute('aria-busy'), 'Import completed');
     };
     let opened = false;
     input.addEventListener('click', e => { e.preventDefault(); opened = true; });
-    item.querySelector('.polygon-sld-import').click(); assert(opened && input.accept === '.sld', 'Optional button opens .sld file picker');
+    item.querySelector('.polygon-sld-import').click(); assert(opened && input.accept === '.sld,.qml', 'Import Style opens the SLD/QML file picker');
     await importFile(basic);
     assert(status.dataset.error === 'false' && status.textContent.includes('2 unmatched feature'), 'Useful import success and unmatched information');
     assert(mode.value === 'imported' && field.value === 'kind' && field.disabled, 'Imported mode and SLD field selected');

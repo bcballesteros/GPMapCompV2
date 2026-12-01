@@ -31,14 +31,14 @@ const controlHelp = {
     '[data-vector-color="markerStrokeColor"]': help('Point stroke color', 'Choose a color for the preset marker outline.'),
     '.marker-stroke-width-slider': help('Point stroke width', 'Adjust the preset marker outline thickness in pixels.'),
     '.line-width-slider': help('Line width', 'Adjust the thickness of the line symbol in pixels.'),
-    '.polygon-style-mode': help('Polygon styling', 'Choose Single Color or Categorized styling. Categorized uses attribute values to assign fills.'),
+    '.polygon-style-mode': help('Polygon styling', 'Choose Single Color, Categorized styling by attribute, or your latest imported style.'),
     '.polygon-classification-field': help('Classification attribute', 'Choose the field used to group polygons. The legend shows the category colors.'),
     '[data-vector-color="polygonFillColor"]': help('Polygon fill color', 'Choose the interior color in Single Color styling.'),
     '.polygon-stroke-enabled': help('Polygon outline', 'Use Show Stroke to show or hide polygon boundaries.'),
     '[data-vector-color="polygonStrokeColor"]': help('Polygon stroke color', 'Choose the color of visible polygon boundaries.'),
     '.polygon-width-slider': help('Polygon stroke width', 'Adjust the thickness of visible polygon boundaries in pixels.'),
-    '.polygon-sld-import, .polygon-sld-input': help('Import polygon SLD', 'Choose an SLD with polygon rules. Supported fills, outlines and patterns appear on the map and in the legend.'),
-    '.vector-sld-import, .vector-sld-input, .vector-style-mode': help('Point and line SLD styling', 'Import an SLD to apply its symbols and legend. Choose Manual to edit your marker or line settings.'),
+    '.polygon-sld-import, .polygon-sld-input': help('Import polygon style', 'Choose an SLD or QML with polygon symbols. The imported fills and outlines appear on the map and in the legend.'),
+    '.vector-sld-import, .vector-sld-input, .vector-style-mode': help('Point and line styling', 'Import an SLD or QML to apply its symbols. Choose Manual to edit your saved marker or line settings.'),
     '.layer-actions-trigger': help('Layer actions', 'Use Zoom to Layer when its extent is available, or Rename to change its display name.')
 };
 
@@ -65,9 +65,9 @@ function layerHelp(name, record) {
     }
     const geometry = record.isPointLayer ? 'point' : record.isLineLayer ? 'line' : record.isPolygonLayer ? 'polygon' : null;
     const styling = {
-        point: 'Choose a preset or SVG marker and adjust size, fill, stroke, or opacity.',
-        line: 'Adjust line color, width, and opacity, or import an SLD.',
-        polygon: 'Adjust fill, stroke, and opacity, or style by attribute or SLD. Check the legend to review the symbols.'
+        point: 'Choose a marker preset, upload an SVG marker, or use Import Style for an SLD or QML.',
+        line: 'Adjust line color, width, and opacity, or use Import Style for an SLD or QML.',
+        polygon: 'Adjust the fill and outline, classify by attribute, or use Import Style for an SLD or QML. Check the legend to review the symbols.'
     };
     return help(geometry ? `${geometry[0].toUpperCase()}${geometry.slice(1)} layer selected · ${name}` : `Vector layer selected · ${name}`,
         `${styling[geometry] || 'Adjust visibility and opacity.'} Use Layer Information for attributes and labels.`);

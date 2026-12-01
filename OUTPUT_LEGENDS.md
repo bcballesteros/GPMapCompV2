@@ -22,8 +22,10 @@ use the same composed legend.
   collections have no legend groups. Visible WMS content stays in the map.
 - Groups follow ascending configured z-index, preserving map collection order
   for ties. Renaming and reordering are reflected on the next generation.
-- Each layer has its own heading. Entries retain descriptor order: configured
-  category order or imported SLD rule order, including unused/out-of-view rules.
+- Each layer has its own heading. Entries retain the configured category or
+  imported rule order, including unused and out-of-view entries. QML category
+  legends include enabled categories. QML rule legends include the full tree,
+  with nested entries indented.
   Generated polygon categories retain their Missing value and Other / unmapped
   entries. Categories from separate layers are never merged.
 - With no eligible groups, the original map and footer dimensions are retained;
@@ -43,7 +45,7 @@ live sources stay owned by the application.
 
 `src/services/output-legend.js` obtains its data through
 `getManagedLayerLegendDescriptors`, the same source as the Layers panel. It does
-not parse SLD or create category/color assignments. It reuses
+not parse style files or create category/color assignments. It reuses
 `renderPolygonLegendSymbol` and `renderImportedVectorLegendSymbol`, including
 their shared polygon raster pattern tiles and native OpenLayers point compiler.
 Runtime images/canvases are separate from the captured descriptor data. Embedded

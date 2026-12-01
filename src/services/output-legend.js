@@ -81,18 +81,19 @@ export async function drawOutputLegend(context, layout, mapWidth, groups) {
                 continue;
             }
             const image = assets.get(row.assetKey);
+            const entryX = x + (row.indent ?? 0);
             if (image) {
                 const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
                 const scale = Math.min(48 / w, 34 / h);
                 context.save();
                 context.globalAlpha = (row.layerOpacity ?? 1) * (row.symbols ? 1 : row.symbolType === 'point' ? row.symbol.opacity : 1);
-                context.drawImage(image, x + 20 + (48 - w * scale) / 2, row.y + 4 + (34 - h * scale) / 2, w * scale, h * scale);
+                context.drawImage(image, entryX + 20 + (48 - w * scale) / 2, row.y + 4 + (34 - h * scale) / 2, w * scale, h * scale);
                 context.restore();
             } else {
-                context.font = '12px Arial, sans-serif'; context.fillText('Unavailable', x + 20, row.y + 12);
+                context.font = '12px Arial, sans-serif'; context.fillText('Unavailable', entryX + 20, row.y + 12);
                 context.font = legendFont(false);
             }
-            row.lines.forEach((line, i) => context.fillText(line, x + 88, row.y + 6 + i * 26));
+            row.lines.forEach((line, i) => context.fillText(line, entryX + 88, row.y + 6 + i * 26));
         }
     });
     context.restore();

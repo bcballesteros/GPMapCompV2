@@ -3,6 +3,10 @@
 export const SLD_LIMITS = Object.freeze({ bytes: 1024 * 1024, rules: 500, elements: 20000, depth: 24,
     symbolizersPerRule: 8, symbolizers: 2000, patternSize: 128, patternStrokeWidth: 16, patternPixels: 4 * 1024 * 1024,
     pointSize: 128, pointStrokeWidth: 16, pointPixels: 4 * 1024 * 1024 });
+
+export function pointRasterCost(symbol) {
+    return (symbol.size * 1.5 + symbol.stroke.width * 10 + 2) ** 2;
+}
 const SLD = 'http://www.opengis.net/sld';
 const OGC = 'http://www.opengis.net/ogc';
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
@@ -204,7 +208,7 @@ export function parseSld(xml) {
     if ([...patterns.values()].reduce((sum, pixels) => sum + pixels, 0) > SLD_LIMITS.patternPixels) fail('SLD pattern resource budget exceeded.');
     const points = new Map();
     for (const rule of rules) for (const symbol of rule.symbolizers) {
-        if (symbol.type === 'point') points.set(JSON.stringify(symbol), (symbol.size * 1.5 + symbol.stroke.width * 10 + 2) ** 2);
+        if (symbol.type === 'point') points.set(JSON.stringify(symbol), pointRasterCost(symbol));
     }
     if ([...points.values()].reduce((sum, pixels) => sum + pixels, 0) > SLD_LIMITS.pointPixels) fail('SLD point resource budget exceeded.');
     return { version: 1, format: 'sld', sldVersion: '1.0.0', geometryType, attribute,

@@ -56,7 +56,7 @@ GeoPackage import supports Point/MultiPoint, LineString/MultiLineString and
 Polygon/MultiPolygon, including holes. Select **GeoPackage (.gpkg)** in **Add
 Geospatial Data**, choose a file, select feature tables, and click the existing
 **Upload** button. Each table becomes a separate managed layer with the existing
-styling, labels, attribute table, SLD, legends, Export and Share controls.
+styling, labels, attribute table, style import, legends, Export and Share controls.
 
 Imports are vector-only: tile/raster data is ignored. Source coordinates are
 transformed to WGS84 before map conversion. EPSG:4326, EPSG:3857, WGS84 UTM and
@@ -87,6 +87,16 @@ policies, tested behavior, runtime requirements and limitations.
 - Zoom to layer
 - Custom feature symbology
 - SVG and custom image markers
+
+Use **Import Style** on an uploaded point, line, or polygon layer to apply an
+SLD (.sld) or QGIS QML (.qml) file. Each layer saves its latest successful
+import alongside its manual settings. QML supports single-symbol and
+field-categorized renderers plus polygon rule trees with text equality filters.
+Polygon symbols can use layered fills, diagonal and crosshatch brushes, and
+symbol drawing passes. Imported symbols appear on the map, in the Layers
+legend, and in Export and Share previews and outputs. See the
+[style import guide](SLD_IMPORT.md) for the supported properties, category
+behavior, and compatibility limits.
 
 ### Annotation & Drawing
 

@@ -1,14 +1,134 @@
-# Optional vector SLD import (Phase 2C)
+# Vector style import
 
-Upload a point, line or polygon dataset as usual, expand its Layers panel controls, and choose
-**Import SLD**. The local `.sld` file is optional; Single Color and automatic
-Categorized styling continue to work without one. No server connection or new
-package is required. Point/MultiPoint, LineString/MultiLineString and
-Polygon/MultiPolygon families are eligible, including datasets mixing single
-and multi geometries within one family. Mixed families, GeometryCollections and
-WMS layers do not offer SLD import. The dataset upload workflow, backend and
-database are unchanged. Earlier Phase 2B reports below are historical; this
-Phase 2C section supersedes their point/line exclusions.
+Expand an uploaded vector layer in the Layers panel and choose **Import Style**.
+The file picker accepts SLD (.sld) and QML (.qml) files. Use the style’s original
+extension. The import runs in the browser and applies to one layer. Eligible
+families are Point/MultiPoint, LineString/MultiLineString, and
+Polygon/MultiPolygon, including uploads that mix single and multi geometries
+within a family.
+
+After a successful import, **Styling** shows **Imported SLD** or **Imported QML**.
+Each layer saves one imported style across the two formats. Switch to **Manual**
+for point and line settings or to **Single Color** or **Categorized** for polygon
+settings. Select the imported mode to return to the saved style. The opacity
+slider works in every mode. The map and Layers legend use the same resolved
+symbols as the Export and Share previews and the PNG, JPEG, and PDF outputs.
+A failed import leaves the previous style and legend active.
+
+## QGIS QML subset
+
+| QML feature | Supported behavior |
+| --- | --- |
+| Renderers | `singleSymbol`, `categorizedSymbol` using one existing field, and a polygon-only `RuleRenderer` subset |
+| `SimpleMarker` | One centered circle or square, fixed size and rotation, RGB fill, solid or disabled outline |
+| `SimpleLine` | Solid or disabled stroke, RGB color and width, flat, round or square caps, and bevel, round or miter joins |
+| `SimpleFill` | Up to eight ordered layers per polygon symbol. Each has its own fill, outline, paint alpha, outline width, and bevel, round or miter joins. Fills can be solid, disabled, or use one of the two hatch brushes below. |
+| Properties | QGIS Option maps and legacy prop lists for the supported symbols. When QGIS writes both, the Option map takes precedence. |
+| Units | `Pixel` is one CSS pixel, `MM` is 96/25.4 px, `Point` is 96/72 px, and `Inch` is 96 px. Sizes remain fixed as the map zoom changes. |
+| Opacity | RGB color alpha and symbol alpha affect the paints. The Map Composer opacity slider remains independent. |
+
+The renderer’s geometry must match the uploaded layer. For categorized styles,
+matching uses exact string values and typed numeric or boolean values. Legacy
+untyped values are interpreted using the uploaded field’s scalar type. The field
+may contain nulls. Mixed types, duplicate category keys, unsafe-size integer
+category values, and ordinary categories with zero matches across the dataset
+fail import. A default-only renderer works with an existing field, including a
+field containing only nulls.
+
+The default category handles nulls, missing feature values, and unmatched
+values. QGIS serializes its default as `type="NULL" value="NULL"` or with an
+empty value that uses the same default rendering key. A category whose declared
+type is `string` and whose value is `NULL` matches the literal text. An exact
+disabled match stays hidden even when a default is enabled. Disabled categories
+are excluded from legends, and enabled categories retain their file order,
+labels, and unused entries. Without an enabled matching category or default, a
+feature receives no symbol. Map Composer’s separate feature labels can still
+appear when enabled.
+
+### Polygon rule trees
+
+Each rule filter can be a single equality such as `"CODE_SELU" = 'CRO'`.
+Use double quotes for an existing text field and single quotes for the text
+literal. Matching preserves case and whitespace inside the quotes. Double
+the corresponding quote to include it inside a name or literal. Whitespace
+around the equality is allowed. An empty filter is unconditional. Missing
+and null feature values do not match a text literal.
+
+Child rules require every ancestor to match and be enabled. An enabled parent
+with a symbol still draws when children match. Every applicable sibling draws,
+including siblings with identical filters. The legend keeps the original rule
+order, labels, keys, and hierarchy, including disabled, unreachable and zero-match
+entries. Each enabled rule keeps its own match count. The overall match count
+includes each feature that matches at least one enabled symbol-bearing rule once.
+An existing text field can yield zero matches across the layer.
+
+The ELUM style uses `b_diagonal` and `diagonal_x`. These use transparent
+8 × 8 CSS-pixel tiles based on the Qt diagonal and crosshatch brush masks.
+A hatch layer can sit over a solid base layer while either layer retains its
+own outline. The map and legend swatches use the same brush texture.
+
+Rule-based renderers draw lower-numbered symbol passes first across the whole
+layer, then retain feature, rule and symbol-layer order within each pass.
+Polygon single-symbol and categorized renderers use passes when QGIS enables
+symbol levels. Map Composer accepts integer pass values from 0 through 1999.
+Managed layer order remains independent of symbol passes. Export and Share
+use the same passes in their captured map snapshots.
+
+Save QML with full QGIS layer opacity and Normal layer and feature blend modes.
+Map Composer uses its own layer opacity and ignores metadata for QGIS labels,
+forms, color ramps, and disabled effects or overrides. Active data-defined
+properties, expressions outside the equality grammar, ELSE rules, filtered or
+symbol-bearing root containers, grouped categories, graduated renderers, multiple
+point or line symbol layers, external assets, triangle markers, dash patterns,
+other fill brushes, offsets, line trimming, map units, active effects, masks,
+animation, custom feature ordering, and scale-dependent styling are outside this
+subset.
+
+An enabled zero-width stroke uses a 1 CSS-pixel approximation of Qt’s cosmetic
+pen. It can occupy multiple device pixels on a high-DPI display or in an
+output. RGB paints resolve to 8-bit RGB channels and retain color alpha.
+OpenLayers uses browser antialiasing and native stroke joins, which can differ
+from Qt at corners and thin edges. QML rendering is limited to the supported
+subset, with browser verification and source checks for QGIS semantics. See the
+[Qt pen documentation](https://doc.qt.io/qt-6/qpen.html) and the
+[QGIS categorized renderer source](https://api.qgis.org/api/master/qgscategorizedsymbolrenderer_8cpp_source.html).
+Rule traversal and brush masks follow the [QGIS 3.28 rule renderer source](https://api.qgis.org/api/3.28/qgsrulebasedrenderer_8cpp_source.html)
+and the [Qt 5 brush source](https://github.com/qt/qtbase/blob/5.15/src/gui/painting/qbrush.cpp).
+
+The importer accepts files up to 1 MiB, with at most 20,000 XML elements,
+24 nested element levels including the root, and 500 rules. Point symbols have
+the existing raster budget, a 128 px size limit, and a 16 px stroke limit.
+Polygon symbols have an eight-layer limit and share the existing 2,000-symbolizer
+per-file limit and pattern raster budget.
+Line and polygon strokes are limited to 100 px. The fixed QGIS export DOCTYPE
+is stripped before inert XML parsing. Other declarations, entity definitions,
+internal subsets, and processing instructions fail import. Imported styles
+resolve only local symbol data and never request external assets.
+
+The focused Chrome test uses synthetic styles for all six geometry and renderer
+combinations, plus category and validation edge cases. Independent QA can use the
+legacy renderer from the [QGIS opacity test project](https://github.com/qgis/QGIS/blob/master/tests/testdata/qgis_server/test_opacity_project.qgs)
+and the line and polygon renderers from the
+[QGIS documentation project](https://github.com/qgis/QGIS-Documentation/blob/master/qgis-projects/user_manual/introduction_qgis_gui_map_legend.qgs).
+
+```powershell
+$env:TEST_STYLE_BROWSER='1'
+node --test tests/style-import.browser.test.js
+```
+
+The ELUM regression uses the original QML in `.ai/reviews/batch-d/ELUM_symbology_v2024.qml`
+with representative polygon and multipolygon geometries. Enable the optional
+30,000-feature synthetic benchmark with `QML_RULE_BENCHMARK=1`.
+
+```powershell
+$env:TEST_QML_RULE_BROWSER='1'
+node --test tests/qml-rule-import.browser.test.js
+```
+
+## SLD compatibility
+
+The sections below describe the supported SLD grammar and its historical
+implementation checks. Use **Import Style** to select an SLD file.
 
 ## Point and line subset (Phase 2C)
 
@@ -60,12 +180,12 @@ in the style are rejected; no unrelated rules are selected or discarded.
 The selected style must match the uploaded geometry family, even though full
 GeoServer supports some cross-geometry symbolizer applications.
 
-Point/line **Styling** offers **Manual** and **Imported SLD**. A successful
-import activates Imported SLD, refreshes the map and legend immediately, and
+Point/line **Styling** offers **Manual** and the latest imported style. A successful
+SLD import activates **Imported SLD**, refreshes the map and legend immediately, and
 disables conflicting manual color/size/width/marker/SVG/stroke controls inside
 a native disabled fieldset. The hint explains that opacity remains editable.
 Choosing Manual restores those controls and the saved manual values; choosing
-Imported SLD restores the latest import. A replacement import changes the
+the imported mode restores the latest import. A replacement import changes the
 saved imported configuration without changing manual settings. Failed imports
 preserve the configuration, cached map styles and legend. In-flight file reads
 check record identity and DOM attachment before applying, including after

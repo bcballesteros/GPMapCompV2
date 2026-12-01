@@ -4,6 +4,7 @@ import { getLayerRecord, getMap, getState } from '../state/store.js';
 import { closeModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
 import ol from '../lib/ol.js';
+import { defaultOrder } from 'ol/renderer/vector.js';
 import northArrowUrl from '../assets/north-arrow.svg';
 import { createRecipientChips } from '../ui/recipient-chips.js';
 import { getShareDeliveryResult } from '../services/share-delivery-result.js';
@@ -334,7 +335,11 @@ function cloneMapLayer(layer, snapshotResolution) {
             // Resolve styles synchronously, before any asynchronous rendering.
             // No closure over a live managed record survives this boundary.
             const styleCopies = new Map();
-            const features = source.getFeatures().map(feature => {
+            const originals = source.getFeatures();
+            // getFeatures() may return spatial-index order. Give clones their
+            // new IDs in the same order as the live default canvas traversal.
+            if (layer.getRenderOrder() === undefined) originals.sort(defaultOrder);
+            const features = originals.map(feature => {
                 const copy = feature.clone();
                 copy.setId(feature.getId());
                 const effective = feature.getStyleFunction() || layer.getStyleFunction();

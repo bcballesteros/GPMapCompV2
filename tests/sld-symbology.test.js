@@ -126,6 +126,9 @@ test('replacement and switches retain imported edits, generated categories, sing
     assert.equal(style(r).getFill().getColor(), 'rgba(37, 99, 235, 0.6)');
     switchPolygonMode(r, 'categorized');
     assert.equal(JSON.stringify(r.symbology.categories), original);
+    // Version-1 saved polygons used the format name as the snapshot key.
+    r.symbology.savedCategorized.sld = r.symbology.savedCategorized.imported;
+    delete r.symbology.savedCategorized.imported;
     switchPolygonMode(r, 'imported');
     assert.equal(r.symbology.categories[0].symbolizers[0].fill.color, '#FEDCBA');
     classifyPolygonLayer(r, 'second');

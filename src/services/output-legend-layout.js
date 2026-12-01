@@ -37,8 +37,9 @@ export function layoutOutputLegend(groups, mapWidth, mapHeight, footerHeight, me
     const columnWidth = Math.max(340, Math.min(440, Math.round(mapWidth * 0.16)));
     const prepared = groups.map(group => ({ ...group, heading: wrapLegendText(
         group.name, columnWidth - 40, t => measure(t, true)), entries: group.entries.map(entry => {
-        const lines = wrapLegendText(entry.label, columnWidth - 108, t => measure(t, false));
-        return { ...entry, lines, height: Math.max(42, lines.length * 26 + 12) };
+        const indent = Math.min(3, entry.depth ?? 0) * 12;
+        const lines = wrapLegendText(entry.label, columnWidth - 108 - indent, t => measure(t, false));
+        return { ...entry, indent, lines, height: Math.max(42, lines.length * 26 + 12) };
     }) }));
     let contentHeight = Math.max(mapHeight, 240);
     while (true) {

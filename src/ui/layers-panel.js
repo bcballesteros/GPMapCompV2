@@ -1,7 +1,7 @@
 import { bindPolygonControls, polygonModeMarkup, polygonLegendMarkup } from './polygon-controls.js';
 import { bindVectorSldControls, vectorSldMarkup } from './vector-sld-controls.js';
 import { ensurePolygonSymbology, setPolygonCategoryColor } from '../map/polygon-symbology.js';
-import { DEFAULT_LINE_STROKE_WIDTH, DEFAULT_POINT_SIZE } from '../config/constants.js';
+import { DEFAULT_LINE_STROKE_WIDTH, DEFAULT_POLYGON_STROKE_WIDTH, DEFAULT_POINT_SIZE } from '../config/constants.js';
 import { canZoomToLayer, fitLayerToView, removeManagedLayer, updateManagedLayerStyle } from '../map/layer-manager.js';
 import { notifySmartHelp } from './smart-help.js';
 import { getMap, getLayerRecord, getUploadedLayers, renameLayerRecord, setCurrentLayerName } from '../state/store.js';
@@ -843,7 +843,7 @@ export function addLayerItem(name, color, featureCount, options = {}) {
     const lineStrokeWidthValue = Math.round(record?.lineStrokeWidth ?? DEFAULT_LINE_STROKE_WIDTH);
     const polygonFillColor = record?.polygonFillColor || color;
     const polygonStrokeColor = record?.polygonStrokeColor || color;
-    const polygonStrokeWidthValue = Math.round(record?.polygonStrokeWidth ?? DEFAULT_LINE_STROKE_WIDTH);
+    const polygonStrokeWidthValue = Math.round(record?.polygonStrokeWidth ?? DEFAULT_POLYGON_STROKE_WIDTH);
     const statsText = layerSubtitle(sourceType, featureCount);
 
     // Build controls strictly by geometry type. WMS only gets opacity.

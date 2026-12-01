@@ -47,7 +47,7 @@
 .vector-sld-import { align-self: flex-start; }
 .vector-manual-controls { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
 .vector-manual-controls:disabled > .control-row { opacity: 0.55; }
-.polygon-sld-status { font-size: 11px; color: var(--gray-600); overflow-wrap: anywhere; }
+.polygon-sld-status, .style-import-formats { font-size: 11px; color: var(--gray-600); overflow-wrap: anywhere; }
 .polygon-sld-status:empty { display: none; }
 .polygon-sld-status[data-error="true"] { color: #b91c1c; }
 #gpkgSizeNotice:empty { margin-top: 0; }

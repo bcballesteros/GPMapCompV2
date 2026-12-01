@@ -3,7 +3,7 @@ import { ensurePolygonSymbology, invalidatePolygonSymbology, getPolygonLegendDes
 import { eligibleOverlays, insertOrderedOverlay, prepareOrderedBasemap } from './overlay-order.js';
 import { invalidateSymbology } from './symbology-common.js';
 import { isImportedVectorStyle, getImportedVectorLegendDescriptors } from './vector-sld-symbology.js';
-import { DEFAULT_LAYER_COLOR, DEFAULT_LINE_STROKE_WIDTH, DEFAULT_POINT_SIZE, DEFAULT_VECTOR_OPACITY, ANNOTATION_LAYER_ID } from '../config/constants.js';
+import { DEFAULT_LAYER_COLOR, DEFAULT_LINE_STROKE_WIDTH, DEFAULT_POLYGON_STROKE_WIDTH, DEFAULT_POINT_SIZE, DEFAULT_VECTOR_OPACITY, ANNOTATION_LAYER_ID } from '../config/constants.js';
 import { DEFAULT_VIEW_PADDING } from '../config/defaults.js';
 import ol from '../lib/ol.js';
 import { createBasemapLayer } from '../config/basemaps.js';
@@ -84,7 +84,7 @@ export function addVectorLayer(layerName, layerColor, geojson, features, metadat
         lineStrokeWidth: DEFAULT_LINE_STROKE_WIDTH,
         polygonFillColor: layerColor,
         polygonStrokeColor: layerColor,
-        polygonStrokeWidth: DEFAULT_LINE_STROKE_WIDTH,
+        polygonStrokeWidth: DEFAULT_POLYGON_STROKE_WIDTH,
         geometryType: getLayerGeometryType(geojson),
         isPointLayer: isPointLayer(geojson),
         isLineLayer: isLineLayer(geojson),
