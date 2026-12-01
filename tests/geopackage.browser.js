@@ -8,7 +8,7 @@ async function runGeoPackageBrowser(fixtures) {
         }
     };
     await wait(() => window.__testState.map && window.openAddGeospatialData && document.body.classList.contains('app-ready'), 'app startup');
-    assert(!performance.getEntriesByType('resource').some(entry => /geopackage|sql-wasm/.test(entry.name)), 'Ordinary startup must not load GeoPackage engine');
+    assert(!performance.getEntriesByType('resource').some(entry => /geopackage|sql-wasm/.test(entry.name) && !entry.name.includes('/geopackage-file-policy.js')), 'Ordinary startup must not load GeoPackage engine');
     const map = window.__testState.map;
     // Keep tests offline and deterministic; the real uploaded vector rendering remains active.
     map.getLayers().getArray().slice().forEach(layer => map.removeLayer(layer));
@@ -161,6 +161,9 @@ async function runGeoPackageBrowser(fixtures) {
         const selector = document.getElementById('dataTypeSelect'); selector.value = type; selector.dispatchEvent(new Event('change'));
         const transfer = new DataTransfer(); transfer.items.add(new File([content], filename));
         const input = document.getElementById(inputId); input.files = transfer.files; input.dispatchEvent(new Event('change'));
+        if (type === 'geojson') {
+            await wait(() => window.__testState.currentLayerData?.vectorDataset, 'GeoJSON upload ready');
+        }
         const before = Object.keys(layers()).length;
         await upload();
         assert(Object.keys(layers()).length === before + 1, `${type} regression upload`);

@@ -64,10 +64,15 @@ supported file CRS definitions with reliable datum parameters are accepted;
 unknown/unreliable CRS is rejected with reprojection guidance. Explicit supported
 GeoJSON CRS declarations are also transformed correctly.
 
-Limits per import: **50 MiB file, 50,000 selected features, 1,000,000 coordinate
-positions, 32 MiB estimated attribute data, 1 MiB per attribute value**. Modern
-browsers with module workers and WebAssembly are required. GeoPackage code and
-SQLite assets load locally on demand. Large integers are preserved as decimal
+GeoPackage files can be up to **500 MiB (524,288,000 bytes)** in browsers that
+identify as non-touch desktops. The limit is **50 MiB (52,428,800 bytes)** on
+mobile, touch-enabled and unrecognized devices. Each import is also limited to
+**50,000 selected features, 1,000,000 coordinate positions, 32 MiB estimated
+attribute data and 1 MiB per attribute value**. Large files can take longer and
+require substantially more memory than their file size. Import success depends on
+the dataset and available device memory. Split large datasets in a GIS if needed.
+Modern browsers with module workers and WebAssembly are required. The GeoPackage
+reader and SQLite assets load locally on demand. Large integers are preserved as decimal
 strings, binary values as `hex:` strings, and date-like values as their source
 text. See [GeoPackage implementation and QA guide](GEOPACKAGE_IMPORT.md) for
 policies, tested behavior, runtime requirements and limitations.

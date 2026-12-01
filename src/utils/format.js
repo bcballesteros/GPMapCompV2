@@ -1,10 +1,10 @@
-export function formatFileSize(bytes) {
+export function formatFileSize(bytes, { binaryUnits = false } = {}) {
     if (bytes === 0) {
         return '0 Bytes';
     }
 
     const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB'];
+    const sizes = binaryUnits ? ['Bytes', 'KiB', 'MiB', 'GiB', 'TiB'] : ['Bytes', 'KB', 'MB'];
     const index = Math.floor(Math.log(bytes) / Math.log(k));
     return `${Math.round((bytes / Math.pow(k, index)) * 100) / 100} ${sizes[index]}`;
 }

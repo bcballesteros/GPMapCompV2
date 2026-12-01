@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectGeoPackage, readGeoPackageTables, validateGeoPackageFile, validateGeoPackageHeader, GEOPACKAGE_LIMITS } from '../src/services/geopackage-reader.js';
+import { inspectGeoPackage, readGeoPackageTables, validateGeoPackageHeader } from '../src/services/geopackage-reader.js';
+import { getGeoPackageFileLimit, validateGeoPackageFile } from '../src/services/geopackage-file-policy.js';
 import { geojsonProjection, normalizeGeometry, resolveSourceProjection } from '../src/services/vector-crs.js';
 import { geojsonToOpenLayers } from '../src/utils/geo.js';
 import { parseUploadFile } from '../src/services/shapefile-service.js';
@@ -107,10 +108,34 @@ test('null, corrupted, mismatched and out-of-map geometries reject the entire se
     assert.equal(read().layers.length, 1);
 });
 
+test('file policy applies inclusive desktop and baseline caps and falls back for ambiguous devices', () => {
+    const desktop = { platform: 'Win32', maxTouchPoints: 0 };
+    const desktopLimit = getGeoPackageFileLimit(desktop);
+    assert.equal(desktopLimit, 524288000);
+    assert.equal(getGeoPackageFileLimit({ ...desktop, userAgentData: { platform: 'Windows', mobile: false } }), desktopLimit);
+
+    const baselineLimit = 52428800;
+    for (const device of [
+        { ...desktop, userAgentData: { platform: 'Android', mobile: true } },
+        { ...desktop, userAgent: 'Android', userAgentData: { platform: 'Linux', mobile: false } },
+        { platform: 'MacIntel', maxTouchPoints: 5 }, // iPad desktop mode
+        { ...desktop, maxTouchPoints: 1 },
+        { platform: 'Win32' },
+        { platform: 'Unknown', maxTouchPoints: 0 },
+        {}
+    ]) assert.equal(getGeoPackageFileLimit(device), baselineLimit);
+
+    for (const [limit, label] of [[desktopLimit, /500 MiB/], [baselineLimit, /50 MiB/]]) {
+        const file = { name: 'data.gpkg', size: limit };
+        assert.doesNotThrow(() => validateGeoPackageFile(file, limit));
+        assert.throws(() => validateGeoPackageFile({ ...file, size: limit + 1 }, limit), label);
+    }
+    assert.throws(() => validateGeoPackageFile({ name: 'data.gpkg', size: baselineLimit + 1 }, Infinity), /50 MiB/);
+});
+
 test('file validation, SQLite corruption, structure checks and geometry/resource limits', () => {
     assert.throws(() => validateGeoPackageFile({ name: 'data.gpkg', size: 0 }), /empty/);
     assert.throws(() => validateGeoPackageFile({ name: 'data.zip', size: 100 }), /\.gpkg/);
-    assert.throws(() => validateGeoPackageFile({ name: 'data.gpkg', size: GEOPACKAGE_LIMITS.bytes + 1 }), /50 MiB/);
     assert.throws(() => validateGeoPackageHeader(new Uint8Array(100)), /SQLite/);
     const bytes = makeGeoPackage(); bytes[68] = 0;
     assert.throws(() => validateGeoPackageHeader(bytes), /identifier/);
@@ -130,6 +155,7 @@ test('file validation, SQLite corruption, structure checks and geometry/resource
 test('actual feature and attribute limits reject oversized tables before returning partial data', () => {
     assert.throws(() => read([{ name: 'too_many', count: 50001 }]), /50,000 features/);
     assert.throws(() => read([{ name: 'huge_text', attributeName: 'x'.repeat(524289) }]), /1 MiB/);
+    assert.throws(() => read([{ name: 'many_attributes', count: 33, attributeName: 'x'.repeat(524000) }]), /32 MiB total/);
 });
 
 test('GeoJSON WGS84 and explicitly declared supported CRS normalize correctly; unsupported declarations reject', async () => {

@@ -740,7 +740,7 @@
                     <label class="form-label" for="gpkgInput">Select GeoPackage File</label>
                     <div class="upload-area" role="button" tabindex="0" onclick="if (!document.getElementById('gpkgInput').disabled) document.getElementById('gpkgInput').click()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
                         <div class="upload-icon"><i class="fas fa-database"></i></div>
-                        <div class="upload-text">Click to upload vector GeoPackage (.gpkg), up to 50 MiB</div>
+                        <div class="upload-text">Click to upload vector GeoPackage (.gpkg), up to <span id="gpkgFileLimit"></span></div>
                     </div>
                     <div id="gpkgFilePreview" class="file-preview">
                         <div class="file-preview-icon"><i class="fas fa-database"></i></div>
@@ -748,6 +748,7 @@
                         <button type="button" class="file-preview-clear" onclick="clearGeoPackageSelection()" title="Clear file" aria-label="Clear selected GeoPackage">&times;</button>
                     </div>
                     <input type="file" id="gpkgInput" style="display: none;" accept=".gpkg" onchange="handleGeoPackageSelect(event)">
+                    <div id="gpkgSizeNotice" class="inline-feedback" role="status"></div>
                     <div id="gpkgFeedback" class="inline-feedback" role="status" aria-live="polite"></div>
                     <div id="gpkgTables" class="gpkg-table-checklist" role="group" aria-label="Vector feature tables to import"></div>
                 </div>

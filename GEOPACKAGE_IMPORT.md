@@ -243,7 +243,8 @@ enlarged previews, rotations/north arrows, footer and Share recipients.
 
 | Limit per selection/import | Value |
 | --- | ---: |
-| File size before reading | 50 MiB |
+| File size before reading on eligible desktops | 500 MiB (524,288,000 bytes) |
+| File size before reading on mobile, touch-enabled or unidentified devices | 50 MiB (52,428,800 bytes) |
 | Metadata tables/rows per metadata query | 200 |
 | Columns per table | 256 |
 | Features across selected tables | 50,000 |
@@ -251,14 +252,28 @@ enlarged previews, rotations/north arrows, footer and Share recipients.
 | Estimated retained attribute data | 32 MiB |
 | Individual attribute value | 1 MiB |
 
-Limits are conservative application safeguards, not a guarantee that every file
-under them fits every device. Estimated string memory uses two bytes per code
-unit; binary values are budgeted after hexadecimal expansion. A generated
+The higher cap requires a recognized desktop platform from browser client hints
+or the legacy platform value, zero reported touch points, and no mobile browser
+signals. This policy is independent of window size. Browser identity is approximate
+and can be spoofed or obscured by privacy settings or desktop browsing modes.
+It provides no estimate of available memory. The main thread checks the file
+and passes the cap to the worker, which checks it again before reading the file.
+
+Import success depends on the dataset and available device memory. In the C1
+desktop benchmark, a 500 MiB file with 10,000 simple points and non-spatial data
+added about 1,062 MiB of sampled renderer private memory. Complex geometry and
+attributes can raise memory demand further. Split large datasets in a GIS if
+needed. Estimated string memory uses two bytes per code unit. Binary values are
+budgeted after hexadecimal expansion. A generated
 5,844,992-byte file containing 50,000 points successfully passed parsing and
 OpenLayers conversion; the measured Node read/conversion phase was approximately
 0.56 seconds locally. A 50,001-feature table was rejected before extraction.
-This establishes a small-feature boundary, not browser heap bounds for 50 MiB
-complex polygon datasets.
+
+Batch C2 verification in Windows Chrome production preview reused the 500 MiB
+fixture and imported all 10,000 points with the shipped limit. A separate
+15 MiB line dataset imported 960,000 coordinate positions. A dataset above
+the coordinate limit was rejected as a batch. Android emulation exercised the
+50 MiB limit.
 
 SQLite work, WKB reading and projection run in a dedicated worker. The File is
 passed to that worker and read once; discovery reuses the database for Upload.
@@ -357,14 +372,15 @@ part of the import design.
 - No raster/tile/elevation rendering, editing, `.gpkg` writing or save-back.
 - No universal CRS support, inferred PRS92 shift, external datum grids, vertical
   datum transformation, topology repair, measured/curved or generic mixed geometry.
-- No Firefox/Safari/mobile verification, remote GitHub Pages deployment, clean
-  Linux Actions installation, real production SMTP delivery or production database
-  storage verification. Windows Chrome dev/production preview was tested.
+- Firefox, Safari, physical mobile, lower-memory desktops, remote GitHub Pages
+  deployment, clean Linux Actions installation, real production SMTP delivery and
+  production database storage remain unverified. Windows Chrome dev and production
+  preview were tested.
 - The offline browser tests remove external basemaps to exercise deterministic
   vector output. Existing static-output tests use controlled tile responses;
   live third-party map-server availability was not tested.
 - Exact process/heap profiling and exhaustive hostile-database fuzzing were not
-  performed. No claim is made about worst-case complex files at the 50 MiB cap.
+  performed. Worst-case complex files at the desktop cap remain unverified.
 
 ## Manual acceptance instructions
 

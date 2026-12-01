@@ -1,16 +1,17 @@
 import runtimeUrl from '@ngageoint/geopackage/dist/geopackage.min.js?url';
 import wasmUrl from '@ngageoint/geopackage/dist/sql-wasm.wasm?url';
-import { inspectGeoPackage, readGeoPackageTables, validateGeoPackageFile, validateGeoPackageHeader } from './geopackage-reader.js';
+import { validateGeoPackageFile } from './geopackage-file-policy.js';
+import { inspectGeoPackage, readGeoPackageTables, validateGeoPackageHeader } from './geopackage-reader.js';
 
 let adapter;
 let inspection;
 let runtime;
 
-self.onmessage = async ({ data: { id, operation, file, tables } }) => {
+self.onmessage = async ({ data: { id, operation, file, fileLimit, tables } }) => {
     try {
         let result;
         if (operation === 'open') {
-            validateGeoPackageFile(file);
+            validateGeoPackageFile(file, fileLimit);
             const bytes = new Uint8Array(await file.arrayBuffer());
             validateGeoPackageHeader(bytes);
             await import(/* @vite-ignore */ runtimeUrl);

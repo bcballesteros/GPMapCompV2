@@ -1,8 +1,9 @@
-import { validateGeoPackageFile } from './geopackage-reader.js';
+import { getGeoPackageFileLimit, validateGeoPackageFile } from './geopackage-file-policy.js';
 
 /** One worker/database per selection; disposal cancels pending work immediately. */
 export function createGeoPackageSession() {
     if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') throw new Error('GeoPackage import requires a browser with Web Workers and WebAssembly.');
+    const fileLimit = getGeoPackageFileLimit();
     const worker = new Worker(new URL('./geopackage.worker.js', import.meta.url), { type: 'module' });
     const pending = new Map();
     let nextId = 0;
@@ -32,7 +33,7 @@ export function createGeoPackageSession() {
         worker.postMessage({ id, operation, ...payload });
     });
     return {
-        async open(file) { validateGeoPackageFile(file); return call('open', { file }); },
+        async open(file) { validateGeoPackageFile(file, fileLimit); return call('open', { file, fileLimit }); },
         async read(tables) { try { return await call('read', { tables }); } finally { dispose(); } },
         dispose
     };

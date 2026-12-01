@@ -1,14 +1,8 @@
 import { normalizeGeometry, resolveSourceProjection } from './vector-crs.js';
 
-export const GEOPACKAGE_LIMITS = Object.freeze({ bytes: 50 * 1024 * 1024, tables: 200, features: 50000, vertices: 1000000, attributeBytes: 32 * 1024 * 1024, valueBytes: 1024 * 1024 });
+export const GEOPACKAGE_LIMITS = Object.freeze({ tables: 200, features: 50000, vertices: 1000000, attributeBytes: 32 * 1024 * 1024, valueBytes: 1024 * 1024 });
 const TYPES = new Set(['POINT', 'MULTIPOINT', 'LINESTRING', 'MULTILINESTRING', 'POLYGON', 'MULTIPOLYGON']);
 const quote = name => `"${String(name).replaceAll('"', '""')}"`;
-
-export function validateGeoPackageFile(file) {
-    if (!file || !/\.gpkg$/i.test(file.name)) throw new Error('Select a GeoPackage (.gpkg) file.');
-    if (file.size < 100) throw new Error('The GeoPackage is empty or too short to be a SQLite database.');
-    if (file.size > GEOPACKAGE_LIMITS.bytes) throw new Error('GeoPackage files are limited to 50 MiB. Split the dataset in a GIS first.');
-}
 
 export function validateGeoPackageHeader(bytes) {
     if (bytes.length < 100 || new TextDecoder().decode(bytes.subarray(0, 16)) !== 'SQLite format 3\0') throw new Error('This file is not a valid SQLite GeoPackage database.');

@@ -4,6 +4,7 @@ import { addVectorLayer, addWmsLayer, fitLayerToView } from '../map/layer-manage
 import { getCurrentLayerData, getLayerRecord, getState, setCurrentLayerData, setCurrentLayerName } from '../state/store.js';
 import { formatFileSize } from '../utils/format.js';
 import { parseGeoJSONDataset, parseUploadFile, readGeoJSON } from '../services/shapefile-service.js';
+import { formatGeoPackageFileLimit, GEOPACKAGE_BASELINE_BYTES, getGeoPackageFileLimit, validateGeoPackageFile } from '../services/geopackage-file-policy.js';
 import { FEATURE_SAVE_FORMAT, restoreFeatureSaveDocument, validateFeatureSaveDocument } from '../services/feature-save-service.js';
 import { geojsonToOpenLayers } from '../utils/geo.js';
 import { createGpLayerConfig } from '../services/gp-service.js';
@@ -118,6 +119,7 @@ export function clearGeoPackageSelection() {
     if (input) input.value = '';
     document.getElementById('gpkgFilePreview')?.classList.remove('active');
     document.getElementById('gpkgTables')?.replaceChildren();
+    document.getElementById('gpkgSizeNotice').textContent = '';
     gpkgFeedback();
     if (getCurrentLayerData()?.type === 'geopackage') setCurrentLayerData(null);
     if (!uploadBusy) setUploadBusyState(false);
@@ -130,8 +132,18 @@ export async function handleGeoPackageSelect(event) {
     if (!file) return;
     const requestId = gpkgRequestId;
     document.getElementById('gpkgFileName').textContent = file.name;
-    document.getElementById('gpkgFileSize').textContent = formatFileSize(file.size);
+    document.getElementById('gpkgFileSize').textContent = formatFileSize(file.size, { binaryUnits: true });
     document.getElementById('gpkgFilePreview').classList.add('active');
+    try {
+        validateGeoPackageFile(file, getGeoPackageFileLimit());
+    } catch (error) {
+        gpkgFeedback(error.message);
+        return;
+    }
+    if (file.size > GEOPACKAGE_BASELINE_BYTES) {
+        document.getElementById('gpkgSizeNotice').textContent =
+            'Large GeoPackage files may take longer to process and require additional device memory.';
+    }
     setCurrentLayerData({ file, type: 'geopackage', tables: [] });
     gpkgDiscovering = true;
     gpkgFeedback('Inspecting vector feature tables...');
@@ -312,6 +324,9 @@ export function updateDataSection() {
     document.getElementById('kmlSection').style.display = dataType === 'kml' ? 'block' : 'none';
     document.getElementById('csvSection').style.display = dataType === 'csv' ? 'block' : 'none';
     document.getElementById('gpkgSection').style.display = dataType === 'geopackage' ? 'block' : 'none';
+    if (dataType === 'geopackage') {
+        document.getElementById('gpkgFileLimit').textContent = formatGeoPackageFileLimit(getGeoPackageFileLimit());
+    }
     updateUploadLayerOptions(dataType);
 }
 

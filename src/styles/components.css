@@ -50,6 +50,8 @@
 .polygon-sld-status { font-size: 11px; color: var(--gray-600); overflow-wrap: anywhere; }
 .polygon-sld-status:empty { display: none; }
 .polygon-sld-status[data-error="true"] { color: #b91c1c; }
+#gpkgSizeNotice:empty { margin-top: 0; }
+
 .gpkg-table-checklist {
     max-height: 210px;
     overflow-y: auto;
