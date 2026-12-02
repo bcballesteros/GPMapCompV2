@@ -162,7 +162,7 @@ async function setup(xml, synthetic, sld) {
 async function verifyElum() {
     const { api, map, view, origin, resolution, add, item, layer, choose, waitFor, waitImport, select, live, at, near, hasBrush, colors, check, sld, xml } = window.d3;
     const text = await waitImport();
-    check(/65 rules, 9 matched/.test(text) && /2 unmatched features/.test(text), text);
+    check(/65 rules · 9 matched/.test(text) && /2 unmatched features/.test(text), text);
     const descriptors = api.getManagedLayerLegendDescriptors('ELUM');
     const [nested, crops] = descriptors.filter(entry => entry.label === 'Crops');
     const safdz = descriptors.find(entry => entry.label.startsWith('Strategic Agriculture'));

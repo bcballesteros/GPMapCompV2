@@ -47,8 +47,19 @@
 .vector-sld-import { align-self: flex-start; }
 .vector-manual-controls { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
 .vector-manual-controls:disabled > .control-row { opacity: 0.55; }
-.polygon-sld-status, .style-import-formats { font-size: 11px; color: var(--gray-600); overflow-wrap: anywhere; }
+.polygon-sld-row { gap: var(--spacing-2); }
+.polygon-sld-status, .style-import-formats { font-size: 11px; color: var(--gray-700); line-height: 1.4; overflow-wrap: anywhere; }
+.style-import-formats { align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 3px 7px; border-radius: 4px; background: var(--gray-100); text-align: center; }
+.style-import-formats > div, .style-import-formats > strong { display: block; }
+.style-import-formats strong, .polygon-sld-status strong { font-weight: 600; }
+.polygon-sld-status { max-width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--gray-200); border-radius: 5px; line-height: 1.45; }
 .polygon-sld-status:empty { display: none; }
+.style-import-heading { color: #166534; font-weight: 600; }
+.style-import-heading .fa-check-circle { font-size: 10px; }
+.style-import-name { color: var(--gray-800); font-weight: 600; overflow-wrap: anywhere; }
+.style-import-diagnostics { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--gray-200); }
+.style-import-unmatched { color: #92400e; }
+.style-import-unmatched .fa-exclamation-triangle { font-size: 10px; }
 .polygon-sld-status[data-error="true"] { color: #b91c1c; }
 #gpkgSizeNotice:empty { margin-top: 0; }
 

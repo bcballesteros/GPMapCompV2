@@ -286,6 +286,14 @@ test('QML parser and unified style file workflow in the map workspace and output
             for (const [name, specification] of Object.entries(specifications)) {
                 const id = name.toLowerCase();
                 assert.match(await importFile(name, paths[`${id}Single`], { keyboard: name === 'Point' }), /Imported QML.*4 matched/);
+                const importedStatus = await evaluate(`(() => { const status = item('${name}').querySelector('.polygon-sld-status');
+                    return [status.querySelector('.style-import-heading strong')?.textContent,
+                        status.querySelector('.style-import-name')?.textContent,
+                        status.querySelector('.style-import-stats')?.textContent,
+                        status.dataset.error || 'false']; })()`);
+                assert.equal(importedStatus[0], 'Imported QML', `${name} status heading renders`);
+                assert.ok(importedStatus[1] && /\d+ rules · 4 matched/.test(importedStatus[2]) && importedStatus[3] === 'false',
+                    `${name} structured status panel renders: ${importedStatus}`);
                 assert.deepEqual(await evaluate(`getLayerRecord('${name}').features.map(f => getLayerRecord('${name}').layer.getStyleFunction()(f).length)`),
                     [1, 1, 1, 1], `single style applies to both ${specification.type} geometries`);
             }
@@ -459,9 +467,11 @@ test('QML parser and unified style file workflow in the map workspace and output
                     const button = current.querySelector('.polygon-sld-import');
                     const formats = current.querySelector('.style-import-formats');
                     const { left, right, top, bottom } = button.getBoundingClientRect();
-                    return [button.textContent, formats.textContent, button === document.activeElement, left >= 0 && right <= innerWidth,
+                    return [button.textContent, formats.innerText, formats.children.length === 2 &&
+                        [...formats.children].every(child => getComputedStyle(child).display === 'block'),
+                        button === document.activeElement, left >= 0 && right <= innerWidth,
                         top >= 0 && bottom <= innerHeight, document.querySelector('#layersSidebar').classList.contains('is-drawer-open')];
-                })()`), ['Import Style', 'Supported formats: SLD (.sld) and QML (.qml)', true, true, true, true], `${width}x${height} drawer`);
+                })()`), ['Import Style', 'Supported formats\nSLD (.sld) · QML (.qml)', true, true, true, true, true], `${width}x${height} drawer`);
                 await screenshot(`style-import-drawer-${width}x${height}`);
                 await evaluate("document.querySelector('#layersSidebar .drawer-close').click()");
             }

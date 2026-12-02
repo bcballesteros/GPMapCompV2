@@ -13,9 +13,9 @@ import { renderImportedVectorLegendSymbol } from './vector-sld-legend-symbol.js'
 export function styleImportMarkup(prefix, hint = '') {
     return `<div class="control-row control-row-stack polygon-sld-row">
         <button type="button" class="${prefix}-sld-import btn-secondary">Import Style</button>
+        <div class="style-import-formats"><div>Supported formats</div><strong>SLD (.sld) · QML (.qml)</strong></div>
         <input type="file" class="${prefix}-sld-input" accept=".sld,.qml" hidden>
-        <span class="style-import-formats">Supported formats: SLD (.sld) and QML (.qml)</span>
-        <span class="${prefix}-sld-status polygon-sld-status" role="status" aria-live="polite"></span>
+        <div class="${prefix}-sld-status polygon-sld-status" role="status" aria-live="polite"></div>
         ${hint}
     </div>`;
 }
@@ -105,21 +105,70 @@ export function bindStyleImport(item, record, { prefix, apply }) {
             const parsed = parse(xml);
             const { config, report } = stageImport(record, apply, parsed, name, file.name);
             const format = importedModeLabel(config.provenance.type);
-            const details = [
-                `${format}${parsed.title !== format ? ` · ${parsed.title}` : ''} · ${report.ruleCount} ${parsed.format === 'qml' && parsed.attribute ? 'categories' : 'rules'}, ${report.matchedFeatures} matched${parsed.attribute ? ` on ${parsed.attribute}` : ''}.`,
-                report.disabledFeatures && `${report.disabledFeatures} matched a disabled category.`,
-                report.fallbackFeatures && `${report.fallbackFeatures} matched the default category.`,
-                report.unmatchedFeatures && `${report.unmatchedFeatures} unmatched features have no symbol.`,
-                report.unmatchedRules && `${report.unmatchedRules} rules have no matches.`
-            ].filter(Boolean).join(' ');
             if (!current()) return;
-            committing = true;
             commitImport(record, name, config);
-            status.textContent = details;
+            committing = true;
+            const number = value => value.toLocaleString('en-US');
+            status.replaceChildren();
+            const line = (parent, className = '') => {
+                const element = document.createElement('div');
+                if (className) element.className = className;
+                parent.append(element);
+                return element;
+            };
+            const icon = (parent, iconName) => {
+                const element = document.createElement('i');
+                element.className = `fas ${iconName}`;
+                element.setAttribute('aria-hidden', 'true');
+                parent.append(element, document.createTextNode(' '));
+            };
+            const heading = line(status, 'style-import-heading');
+            icon(heading, 'fa-check-circle');
+            const type = document.createElement('strong');
+            type.textContent = format;
+            heading.append(type);
+            const nameLine = line(status, 'style-import-name');
+            nameLine.textContent = parsed.title !== format ? parsed.title : file.name.replace(/\.[^.]+$/, '');
+            const stats = line(status, 'style-import-stats');
+            const count = document.createElement('strong');
+            count.textContent = number(report.ruleCount);
+            stats.append(count, document.createTextNode(` ${parsed.format === 'qml' && parsed.attribute ? 'categories' : 'rules'} · `));
+            const matched = document.createElement('strong');
+            matched.textContent = number(report.matchedFeatures);
+            stats.append(matched, document.createTextNode(' matched'));
+            if (parsed.attribute) {
+                const field = line(status, 'style-import-field');
+                field.append(document.createTextNode('Matched on: '));
+                const attribute = document.createElement('strong');
+                attribute.textContent = parsed.attribute;
+                field.append(attribute);
+            }
+            for (const detail of [
+                report.disabledFeatures && `${number(report.disabledFeatures)} matched a disabled category.`,
+                report.fallbackFeatures && `${number(report.fallbackFeatures)} matched the default category.`
+            ].filter(Boolean)) line(status, 'style-import-extra').textContent = detail;
+            if (report.unmatchedFeatures || report.unmatchedRules) {
+                const diagnostics = line(status, 'style-import-diagnostics');
+                if (report.unmatchedFeatures) {
+                    const unmatched = line(diagnostics, 'style-import-unmatched');
+                    icon(unmatched, 'fa-exclamation-triangle');
+                    const amount = document.createElement('strong');
+                    amount.textContent = number(report.unmatchedFeatures);
+                    unmatched.append(amount, document.createTextNode(' unmatched features have no symbol.'));
+                }
+                if (report.unmatchedRules) {
+                    const unmatchedRules = line(diagnostics, 'style-import-unmatched-rules');
+                    const amount = document.createElement('strong');
+                    amount.textContent = number(report.unmatchedRules);
+                    unmatchedRules.append(amount, document.createTextNode(' rules have no matches.'));
+                }
+            }
         } catch (error) {
             if (!currentTarget() || (!committing && !current())) return;
             status.dataset.error = 'true';
-            status.textContent = `Style import failed. ${error.message} Existing styling preserved.`;
+            status.textContent = committing
+                ? `Style applied, but its status could not be displayed. ${error.message}`
+                : `Style import failed. ${error.message} Existing styling preserved.`;
         } finally {
             if (request === latest) {
                 button.removeAttribute('aria-busy');
