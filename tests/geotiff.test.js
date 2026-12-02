@@ -344,3 +344,13 @@ test('prepared strips preserve native RGBA and use aligned nearest-neighbor over
         await assert.rejects(prepare(), { code: 'corrupt', message: /invalid/ });
     }
 });
+
+test('large strip preparation requires reported capacity or the explicit desktop deployment opt-in', () => {
+    const missingMemory = { platform: 'Win32', maxTouchPoints: 0 };
+    assert.equal(getGeoTiffPolicy(missingMemory).prepareStrips, false);
+    assert.equal(getGeoTiffPolicy(missingMemory).stripPreparationUnavailable, true);
+    assert.equal(getGeoTiffPolicy(missingMemory, { allowUnknownMemoryStripPreparation: true }).prepareStrips, true);
+    assert.equal(getGeoTiffPolicy({ ...missingMemory, deviceMemory: 4 }, { allowUnknownMemoryStripPreparation: true }).prepareStrips, false);
+    assert.equal(getGeoTiffPolicy({ platform: 'Win32', maxTouchPoints: 5 }, { allowUnknownMemoryStripPreparation: true }).prepareStrips, false);
+    assert.equal(getGeoTiffPolicy({ platform: 'Win32', maxTouchPoints: 0, deviceMemory: 8 }).prepareStrips, true);
+});

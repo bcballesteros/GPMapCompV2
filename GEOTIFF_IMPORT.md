@@ -42,6 +42,8 @@ Use 256 or 512 pixel tiles when preparing imagery. For a raster larger than the 
 
 ### Direct preparation for large PRS92 strip TIFFs
 
+Browsers that do not expose `deviceMemory` remain conservative by default. For a qualified workstation deployment only, build with `VITE_GEOTIFF_PREPARE_UNKNOWN_MEMORY=true` to enable the existing bounded preparation profile when memory is unavailable. Leave it unset or false elsewhere. This does not assert a RAM amount or guarantee capacity; admins must qualify the workstation and browser, and the existing preparation storage, working-memory, timeout and cancellation limits still apply. Reported memory below 8 GiB never qualifies, and mobile/touch devices remain excluded. HTTPS is preferred where available because browsers may expose more device capability information in a secure context.
+
 On a recognized non-touch desktop where the browser reports at least 8 GiB through `deviceMemory` and provides compression streams, the picker can prepare a narrowly scoped strip TIFF such as the original 13,600 × 20,200 ELUM. Use **Upload** to start preparation. The picker shows progress. Clear the selected file or close the modal to cancel. The layer appears after preparation completes and fits to the original extent.
 
 This profile accepts one north-up, classic PRS92 / UTM Zone 51N image with unsigned interleaved 8-bit RGBA, associated alpha, standard LZW without a predictor, and no separate NoData value. It allows up to 32 MiB encoded, 16,384 pixels wide, 24,576 pixels high and 280 million base pixels. It allows up to 4,096 strips with at most eight rows, 64 KiB encoded and 512 KiB decoded per strip. The regular desktop and constrained-device limits still apply to other profiles, including tiled TIFFs and COGs.
@@ -70,6 +72,8 @@ BigTIFF, JPEG-in-TIFF, other codecs, internal mask IFDs, separate sample planes,
 These limits are admission and scheduling safeguards. A highly compressed file can still need substantial decoding memory, and the GPU also needs space for reprojection, textures, and output canvases. A raster that passes validation can exceed a particular browser or device's available resources. Hide other rasters, use smaller tiled scenes with overviews, or clip and resample the scene in a GIS if rendering is slow or fails.
 
 ## If validation fails
+
+- If large strip preparation is unavailable because memory is not reported, use a qualified HTTPS browser or enable `VITE_GEOTIFF_PREPARE_UNKNOWN_MEMORY=true` only for an approved workstation deployment.
 
 - For a base pixel or axis limit, clip the area or resample to a coarser resolution first. The base-image limits apply to tiled TIFFs and COGs with overviews. The full-resolution ELUM COG has 274,720,000 pixels, above the 256,000,000 desktop cap for tiled imagery.
 - For a missing or insufficient overview, make a tiled GeoTIFF or COG and build internal overviews down to 1,024 pixels or less on the longest side. Use the application's base-image limits to decide whether to clip or resample first.

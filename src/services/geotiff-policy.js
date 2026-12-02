@@ -2,12 +2,18 @@ import { isNonTouchDesktop } from './geopackage-file-policy.js';
 import { GeoTiffError } from './geotiff-errors.js';
 
 const MIB = 1024 * 1024;
+// Opt in only for deployments with qualified workstation capacity. Vite
+// replaces this build-time setting; unset or any value other than "true" is off.
+const ALLOW_UNKNOWN_MEMORY_STRIP_PREPARATION = import.meta.env?.VITE_GEOTIFF_PREPARE_UNKNOWN_MEMORY === 'true';
 
-export function getGeoTiffPolicy(device = globalThis.navigator) {
+export function getGeoTiffPolicy(device = globalThis.navigator, { allowUnknownMemoryStripPreparation = ALLOW_UNKNOWN_MEMORY_STRIP_PREPARATION } = {}) {
     const desktop = isNonTouchDesktop(device);
+    const reportedMemory = device?.deviceMemory;
+    const unknownMemoryFallback = allowUnknownMemoryStripPreparation && desktop && reportedMemory == null;
     return {
         fileMiB: desktop ? 512 : 128,
-        prepareStrips: desktop && device?.deviceMemory >= 8,
+        prepareStrips: desktop && (reportedMemory >= 8 || unknownMemoryFallback),
+        stripPreparationUnavailable: desktop && reportedMemory == null && !unknownMemoryFallback,
         axis: desktop ? 32768 : 16384,
         pixels: desktop ? 256000000 : 64000000,
         noOverviewPixels: desktop ? 32000000 : 16000000,

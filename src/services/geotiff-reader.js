@@ -55,6 +55,9 @@ async function readLocalBytes(file, offset, bytes) {
 function checkDimensions(width, height, policy, canPrepare) {
     if (width > policy.axis || height > policy.axis || width * height > policy.pixels && !canPrepare) {
         const count = width * height;
+        if (width <= policy.axis && height <= policy.axis && width * height > policy.pixels && policy.stripPreparationUnavailable) {
+            throw new GeoTiffError('limit', `Raster dimensions are ${width.toLocaleString()} × ${height.toLocaleString()} (${count.toLocaleString()} pixels). Large strip TIFF preparation is disabled because this browser does not report device memory. Use a qualified HTTPS browser with reported memory, or enable VITE_GEOTIFF_PREPARE_UNKNOWN_MEMORY=true only for an approved workstation deployment.`);
+        }
         throw new GeoTiffError('limit', `Raster dimensions are ${width.toLocaleString()} × ${height.toLocaleString()} (${count.toLocaleString()} pixels). This device allows ${policy.axis.toLocaleString()} pixels per axis and ${policy.pixels.toLocaleString()} total pixels. Clip or resample the raster in a GIS to fit these limits, then export as a tiled GeoTIFF or COG with internal overviews.`);
     }
 }
