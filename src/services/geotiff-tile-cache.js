@@ -57,7 +57,7 @@ function evict(entry) {
     entry.forget();
 }
 
-export function createGeoTiffTileLoader(reader, policy, blockWorkBytes) {
+export function createGeoTiffTileLoader(reader, policy, blockWorkBytes, { cancelActive = false } = {}) {
     const entries = new Map();
     let closed;
     return {
@@ -77,8 +77,8 @@ export function createGeoTiffTileLoader(reader, policy, blockWorkBytes) {
                 let running = false;
                 const pending = { consumers, forget() {
                     if (entries.get(key) === pending) entries.delete(key);
-                }, cancelIfQueued(reason) {
-                    if (running) return;
+                }, cancel(reason) {
+                    if (running && !cancelActive) return;
                     pending.forget();
                     queue.abort(reason);
                 } };
@@ -97,7 +97,7 @@ export function createGeoTiffTileLoader(reader, policy, blockWorkBytes) {
                 };
                 scheduleTile(reader, policy, tileBytes, blockWorkBytes[z] + tileBytes, queue.signal, () => {
                     running = true;
-                    return reader.read(request);
+                    return reader.read(request, undefined, cancelActive ? queue.signal : undefined);
                 }).then(data => finish(null, data), error => finish(error));
             }
             return new Promise((resolve, reject) => {
@@ -109,7 +109,7 @@ export function createGeoTiffTileLoader(reader, policy, blockWorkBytes) {
                 } };
                 const cancel = () => {
                     consumer.finish(signal.reason);
-                    if (!entry.consumers.size) entry.cancelIfQueued(signal.reason);
+                    if (!entry.consumers.size) entry.cancel(signal.reason);
                 };
                 entry.consumers.add(consumer);
                 signal.addEventListener('abort', cancel, { once: true });
@@ -121,7 +121,7 @@ export function createGeoTiffTileLoader(reader, policy, blockWorkBytes) {
             for (const entry of entries.values()) {
                 if (entry.data) evict(entry);
                 else {
-                    entry.cancelIfQueued(closed);
+                    entry.cancel(closed);
                     for (const consumer of entry.consumers) consumer.finish(closed);
                 }
             }

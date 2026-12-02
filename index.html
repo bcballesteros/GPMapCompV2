@@ -756,17 +756,27 @@
                 </div>
 
                 <div id="geotiffSection" class="form-group" hidden>
-                    <label class="form-label" for="geotiffInput" id="geotiffLabel">Select GeoTIFF File</label>
-                    <div id="geotiffPicker" class="upload-area" role="button" tabindex="0" aria-labelledby="geotiffLabel geotiffPickerText" aria-describedby="geotiffGuidance">
-                        <div class="upload-icon"><i class="fas fa-image" aria-hidden="true"></i></div>
-                        <div class="upload-text" id="geotiffPickerText">Click to upload GeoTIFF (.tif/.tiff), up to <span id="geotiffFileLimit"></span></div>
+                    <div id="geotiffLocalFields">
+                        <label class="form-label" for="geotiffInput" id="geotiffLabel">Select GeoTIFF File</label>
+                        <div id="geotiffPicker" class="upload-area" role="button" tabindex="0" aria-labelledby="geotiffLabel geotiffPickerText" aria-describedby="geotiffGuidance">
+                            <div class="upload-icon"><i class="fas fa-image" aria-hidden="true"></i></div>
+                            <div class="upload-text" id="geotiffPickerText">Click to upload GeoTIFF (.tif/.tiff), up to <span id="geotiffFileLimit"></span></div>
+                        </div>
+                        <input type="file" id="geotiffInput" hidden accept=".tif,.tiff">
+                        <div id="geotiffGuidance" class="inline-feedback">Use a north-up, 8-bit GeoTIFF or local COG with a supported embedded CRS.</div>
+                        <div id="geotiffFilePreview" class="file-preview">
+                            <div class="file-preview-icon"><i class="fas fa-image" aria-hidden="true"></i></div>
+                            <div class="file-preview-info"><div class="file-preview-name" id="geotiffFileName"></div><div class="file-preview-size" id="geotiffFileSize"></div></div>
+                            <button id="geotiffClear" type="button" class="file-preview-clear" title="Clear file" aria-label="Clear selected GeoTIFF">&times;</button>
+                        </div>
                     </div>
-                    <input type="file" id="geotiffInput" hidden accept=".tif,.tiff">
-                    <div id="geotiffGuidance" class="inline-feedback">Use a north-up, 8-bit GeoTIFF or local COG with a supported embedded CRS.</div>
-                    <div id="geotiffFilePreview" class="file-preview">
-                        <div class="file-preview-icon"><i class="fas fa-image" aria-hidden="true"></i></div>
-                        <div class="file-preview-info"><div class="file-preview-name" id="geotiffFileName"></div><div class="file-preview-size" id="geotiffFileSize"></div></div>
-                        <button id="geotiffClear" type="button" class="file-preview-clear" title="Clear file" aria-label="Clear selected GeoTIFF">&times;</button>
+                    <div id="remoteCogFields" hidden>
+                        <label class="form-label" for="remoteCogUrl">Remote COG URL</label>
+                        <div class="form-input-action-row">
+                            <input type="url" class="form-input" id="remoteCogUrl" placeholder="https://example.org/imagery.tif" autocomplete="off" spellcheck="false" aria-describedby="remoteCogGuidance geotiffFeedback">
+                            <button type="button" class="btn btn-secondary form-input-action" id="remoteCogCheck" disabled>Check URL</button>
+                        </div>
+                        <div id="remoteCogGuidance" class="inline-feedback">Use a direct HTTPS link to a tiled GeoTIFF with byte-range and browser CORS support.</div>
                     </div>
                     <div id="geotiffFeedback" class="inline-feedback" role="status" aria-live="polite"></div>
                 </div>

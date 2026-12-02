@@ -31,12 +31,20 @@ function getRasterProjection(code) {
 
 export async function inspectLocalGeoTiff(file, signal, policy = getGeoTiffPolicy()) {
     validateGeoTiffFile(file, policy);
+    return inspectRaster({ file }, signal, policy);
+}
+
+export function inspectRemoteCog(remoteUrl, signal, policy = getGeoTiffPolicy()) {
+    return inspectRaster({ remoteUrl }, signal, policy);
+}
+
+async function inspectRaster(input, signal, policy) {
     signal.throwIfAborted();
     const reader = openGeoTiffReader(workerUrl);
     const cancel = () => reader.close(signal.reason);
     signal.addEventListener('abort', cancel, { once: true });
     try {
-        const metadata = await reader.read({ file, policy });
+        const metadata = await reader.read({ ...input, policy });
         signal.throwIfAborted();
         const projection = getRasterProjection(metadata.projectionCode);
         const [west, south, east, north] = transformExtent(metadata.extent, projection, 'EPSG:4326', 8);
@@ -51,11 +59,12 @@ export async function inspectLocalGeoTiff(file, signal, policy = getGeoTiffPolic
             throw new GeoTiffError('crs', 'The PRS92 raster extends outside the Philippines bounds of the supported datum transformation. Check its CRS and extent, or reproject it in a GIS.');
         }
 
-        const tiles = createGeoTiffTileLoader(reader, policy, metadata.blockWorkBytes);
+        const remote = !input.file;
+        const tiles = createGeoTiffTileLoader(reader, policy, metadata.blockWorkBytes, { cancelActive: remote });
         let references = 1;
         let ownsPreparedRaster = false;
         const dataset = {
-            file, metadata, projection, policy,
+            sourceFileName: input.file?.name, remote, metadata, projection, policy,
             assertReadable: reader.assertOpen,
             async prepare(signal, onProgress) {
                 if (!metadata.preparedOverviewCount) return;
@@ -95,7 +104,7 @@ export function requireRasterWebGL() {
     context.getExtension('WEBGL_lose_context')?.loseContext();
 }
 
-class LocalGeoTiffSource extends DataTileSource {
+class GeoTiffSource extends DataTileSource {
     constructor(dataset) {
         // Configure the grid from the admitted metadata without reopening the file.
         const { metadata } = dataset;
@@ -158,14 +167,14 @@ class LocalGeoTiffSource extends DataTileSource {
     }
 }
 
-class LocalGeoTiffLayer extends WebGLTile {
+class GeoTiffLayer extends WebGLTile {
     constructor(dataset, options, scope) {
-        const source = new LocalGeoTiffSource(dataset);
+        const source = new GeoTiffSource(dataset);
         super({ ...options, source, cacheSize: dataset.policy.cacheEntries });
         this.dataset = dataset;
         this.scope = scope;
         registerRasterLayer(this, {
-            clone: (options, scope) => new LocalGeoTiffLayer(dataset, options, scope),
+            clone: (options, scope) => new GeoTiffLayer(dataset, options, scope),
             extent: dataset.metadata.extent, projection: dataset.projection
         });
         dataset.retain();
@@ -260,7 +269,7 @@ class LocalGeoTiffLayer extends WebGLTile {
             const layers = [];
             for (const state of frameState.layerStatesArray) {
                 const { layer } = state;
-                if (!(layer instanceof LocalGeoTiffLayer)) continue;
+                if (!(layer instanceof GeoTiffLayer)) continue;
                 layers.push(layer);
                 const plan = state.opacity > 0 && layer.isVisible(frameState) && layer.estimateFrame(frameState);
                 if (plan) plans.set(layer, plan);
@@ -298,5 +307,5 @@ class LocalGeoTiffLayer extends WebGLTile {
 export function createRasterLayer(dataset) {
     dataset.assertReadable();
     requireRasterWebGL();
-    return new LocalGeoTiffLayer(dataset);
+    return new GeoTiffLayer(dataset);
 }

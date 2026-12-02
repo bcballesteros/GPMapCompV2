@@ -1,4 +1,4 @@
-import { DEFAULT_LAYER_COLOR, DEFAULT_LAYER_NAME } from '../config/constants.js';
+import { DEFAULT_LAYER_COLOR, DEFAULT_LAYER_NAME, REMOTE_COG_ENABLED } from '../config/constants.js';
 import ol from '../lib/ol.js';
 import { addRasterLayer, addVectorLayer, addWmsLayer, canShowRasterLayer, fitLayerToView } from '../map/layer-manager.js';
 import { getCurrentLayerData, getLayerRecord, getState, setCurrentLayerData, setCurrentLayerName } from '../state/store.js';
@@ -32,6 +32,9 @@ let gpkgSession = null;
 let gpkgRequestId = 0;
 let gpkgDiscovering = false;
 let rasterSelection = null;
+
+const remoteCogType = 'remote-cog';
+const isRasterType = type => type === 'geotiff' || type === remoteCogType;
 
 function formatLayerNameFromFileName(fileName = '') {
     const baseName = fileName
@@ -116,9 +119,16 @@ function gpkgFeedback(message = '') {
 export function syncGeoTiffUploadAction() {
     const action = document.getElementById('addDataPrimaryAction');
     if (!action || document.getElementById('uploadPanel').hidden) return;
-    const raster = document.getElementById('dataTypeSelect').value === 'geotiff';
+    const type = document.getElementById('dataTypeSelect').value;
+    const raster = isRasterType(type);
+    const remote = REMOTE_COG_ENABLED && type === remoteCogType;
+    const label = remote ? 'Add Layer' : 'Upload';
+    if (action.textContent.trim() !== label) {
+        action.innerHTML = remote ? '<i class="fas fa-plus" aria-hidden="true"></i> Add Layer' : '<i class="fas fa-upload"></i> Upload';
+    }
     const busy = raster ? Boolean(rasterSelection?.pending) : uploadBusy || gpkgDiscovering;
     action.disabled = busy || raster && !rasterSelection?.dataset;
+    document.getElementById('remoteCogCheck').disabled = !remote || busy || !document.getElementById('remoteCogUrl').value.trim();
     if (busy) action.setAttribute('aria-busy', 'true');
     else action.removeAttribute('aria-busy');
 }
@@ -130,49 +140,69 @@ function rasterFeedback(message = '', state = '') {
     feedback.dataset.state = state;
 }
 
-export function clearGeoTiffSelection() {
+export function clearGeoTiffSelection({ keepUrl = false } = {}) {
     const input = document.getElementById('geotiffInput');
     if (!input) return;
     rasterSelection?.controller.abort();
     rasterSelection?.dataset?.release();
     rasterSelection = null;
     input.value = '';
+    if (!keepUrl) document.getElementById('remoteCogUrl').value = '';
     document.getElementById('geotiffFilePreview').classList.remove('active');
     rasterFeedback();
-    if (getCurrentLayerData()?.type === 'geotiff') setCurrentLayerData(null);
+    if (isRasterType(getCurrentLayerData()?.type)) setCurrentLayerData(null);
 }
 
-async function handleGeoTiffSelect(event) {
+function handleGeoTiffSelect(event) {
     const file = event.target.files[0];
     clearGeoTiffSelection();
     if (!file) {
         syncGeoTiffUploadAction();
         return;
     }
-    const selection = { type: 'geotiff', file, controller: new AbortController(), pending: true };
-    rasterSelection = selection;
-    setCurrentLayerData(selection);
     document.getElementById('geotiffFileName').textContent = file.name;
     document.getElementById('geotiffFileSize').textContent = formatFileSize(file.size, { binaryUnits: true });
     document.getElementById('geotiffFilePreview').classList.add('active');
-    rasterFeedback('Inspecting GeoTIFF metadata…');
+    void inspectRasterSelection({ type: 'geotiff', file });
+}
+
+function checkRemoteCog() {
+    if (!document.getElementById('uploadModal').classList.contains('visible') || document.getElementById('remoteCogCheck').disabled) return;
+    const url = document.getElementById('remoteCogUrl').value.trim();
+    clearGeoTiffSelection({ keepUrl: true });
+    void inspectRasterSelection({ type: remoteCogType }, url);
+}
+
+async function inspectRasterSelection(selection, remoteUrl) {
+    const { file } = selection;
+    selection.controller = new AbortController();
+    selection.pending = true;
+    rasterSelection = selection;
+    setCurrentLayerData(selection);
+    rasterFeedback(file ? 'Inspecting GeoTIFF metadata…' : 'Checking byte ranges and COG metadata…');
     syncGeoTiffUploadAction();
     let dataset;
     try {
         const policy = getGeoTiffPolicy();
-        validateGeoTiffFile(file, policy);
-        const { inspectLocalGeoTiff } = await import('../services/geotiff-service.js').catch(cause => {
+        if (file) validateGeoTiffFile(file, policy);
+        const { inspectLocalGeoTiff, inspectRemoteCog } = await import('../services/geotiff-service.js').catch(cause => {
             if (selection.controller.signal.aborted) throw selection.controller.signal.reason;
             console.error('GeoTIFF reader failure', { code: 'module', phase: 'service import', cause: describeReaderError(cause) });
             throw new GeoTiffError('module', workerRetry);
         });
-        dataset = await inspectLocalGeoTiff(file, selection.controller.signal, policy);
+        const signal = selection.controller.signal;
+        dataset = file ? await inspectLocalGeoTiff(file, signal, policy) : await inspectRemoteCog(remoteUrl, signal, policy);
         if (rasterSelection !== selection) return;
-        const { width, height, crsLabel, overviewCount, preparedOverviewCount } = dataset.metadata;
+        const { width, height, crsLabel, overviewCount, preparedOverviewCount, encodedBytes } = dataset.metadata;
         const overviews = overviewCount ? ` · ${overviewCount} internal ${overviewCount === 1 ? 'overview' : 'overviews'}` : '';
-        const uploadMessage = preparedOverviewCount ? 'Upload prepares temporary tiles and keeps the original resolution.' : 'Ready to upload.';
-        rasterFeedback(`${width.toLocaleString()} × ${height.toLocaleString()} pixels · ${crsLabel}${overviews}. ${uploadMessage}`, 'success');
-        applyDefaultLayerName(file);
+        const size = file ? '' : ` · ${formatFileSize(encodedBytes, { binaryUnits: true })}`;
+        const uploadMessage = preparedOverviewCount ? 'Upload prepares temporary tiles and keeps the original resolution.' : file ? 'Ready to upload.' : 'Ready to add.';
+        rasterFeedback(`${width.toLocaleString()} × ${height.toLocaleString()} pixels · ${crsLabel}${overviews}${size}. ${uploadMessage}`, 'success');
+        if (file) applyDefaultLayerName(file);
+        else {
+            const name = document.getElementById('layerName');
+            if (name.dataset.autoLayerName === 'true') name.value = makeUniqueLayerName('Remote COG');
+        }
         selection.dataset = dataset;
         dataset = null;
     } catch (error) {
@@ -233,14 +263,14 @@ async function submitGeoTiff(selection, layerName) {
         nameInput.value = '';
         nameInput.dataset.autoLayerName = 'true';
         closeModal('uploadModal');
-        showToast('Layer Added', `"${layerName}" was added as a GeoTIFF layer.`, 'success');
+        showToast('Layer Added', `"${layerName}" was added as a ${dataset.remote ? 'Remote COG' : 'GeoTIFF'} layer.`, 'success');
     } catch (error) {
         if (rasterSelection === selection) {
             selection.dataset.release();
             selection.dataset = null;
             selection.file = null;
             setCurrentLayerData(null);
-            rasterFeedback(`${error.message} Choose the file again to retry.`, 'warning');
+            rasterFeedback(`${error.message} ${dataset.remote ? 'Check the URL again to retry.' : 'Choose the file again to retry.'}`, 'warning');
             showToast('GeoTIFF Import Failed', error.message, 'error');
         }
     } finally {
@@ -355,7 +385,8 @@ function updateUploadLayerOptions(dataType) {
     const isFeatureSave = dataType === 'geojson' && Boolean(geojsonSelection?.featureSaveDocument);
     document.getElementById('layerName').closest('.form-group').style.display =
         dataType === 'geopackage' || isFeatureSave ? 'none' : 'block';
-    document.getElementById('layerColor').closest('.form-group').style.display = isFeatureSave || dataType === 'geotiff' ? 'none' : 'block';
+    document.getElementById('layerName').placeholder = dataType === remoteCogType ? 'Defaults to Remote COG' : 'Defaults to uploaded filename';
+    document.getElementById('layerColor').closest('.form-group').style.display = isFeatureSave || isRasterType(dataType) ? 'none' : 'block';
 }
 
 export async function handleGeoJSONSelect(event) {
@@ -447,9 +478,13 @@ export function clearCsvSelection() {
 }
 
 export function updateDataSection() {
-    const dataType = document.getElementById('dataTypeSelect').value;
+    const selector = document.getElementById('dataTypeSelect');
+    if (!REMOTE_COG_ENABLED && selector.value === remoteCogType) selector.value = 'shapefile';
+    const dataType = selector.value;
     if (dataType !== 'geopackage') clearGeoPackageSelection();
-    if (dataType !== 'geotiff') clearGeoTiffSelection();
+    const rasterTypeChanged = rasterSelection && rasterSelection.type !== dataType;
+    const leavingRemote = dataType !== remoteCogType && !document.getElementById('remoteCogFields').hidden;
+    if (!isRasterType(dataType) || rasterTypeChanged || leavingRemote) clearGeoTiffSelection();
     if (getCurrentLayerData()?.type !== dataType) {
         if (dataType === 'geojson') {
             setCurrentLayerData(geojsonSelection);
@@ -467,7 +502,9 @@ export function updateDataSection() {
     document.getElementById('kmlSection').style.display = dataType === 'kml' ? 'block' : 'none';
     document.getElementById('csvSection').style.display = dataType === 'csv' ? 'block' : 'none';
     document.getElementById('gpkgSection').style.display = dataType === 'geopackage' ? 'block' : 'none';
-    document.getElementById('geotiffSection').hidden = dataType !== 'geotiff';
+    document.getElementById('geotiffSection').hidden = !isRasterType(dataType);
+    document.getElementById('geotiffLocalFields').hidden = dataType !== 'geotiff';
+    document.getElementById('remoteCogFields').hidden = dataType !== remoteCogType;
     if (dataType === 'geotiff') {
         document.getElementById('geotiffFileLimit').textContent = `${getGeoTiffPolicy().fileMiB} MiB`;
     }
@@ -491,8 +528,9 @@ export async function submitUpload() {
     )) return;
 
     const enteredLayerName = document.getElementById('layerName').value.trim();
-    const layerName = makeUniqueLayerName(enteredLayerName || formatLayerNameFromFileName(currentLayerData.file?.name) || DEFAULT_LAYER_NAME);
-    if (currentLayerData.type === 'geotiff') {
+    const defaultName = currentLayerData.type === remoteCogType ? 'Remote COG' : formatLayerNameFromFileName(currentLayerData.file?.name);
+    const layerName = makeUniqueLayerName(enteredLayerName || defaultName || DEFAULT_LAYER_NAME);
+    if (isRasterType(currentLayerData.type)) {
         await submitGeoTiff(currentLayerData, layerName);
         return;
     }
@@ -599,15 +637,29 @@ export function initializeUploadForm() {
         syncGeoTiffUploadAction();
         rasterPicker.focus();
     });
+    if (REMOTE_COG_ENABLED) {
+        document.getElementById('dataTypeSelect').add(new Option('Remote COG URL', remoteCogType));
+        const remoteUrl = document.getElementById('remoteCogUrl');
+        remoteUrl.addEventListener('input', () => {
+            clearGeoTiffSelection({ keepUrl: true });
+            syncGeoTiffUploadAction();
+        });
+        remoteUrl.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            checkRemoteCog();
+        });
+        document.getElementById('remoteCogCheck').addEventListener('click', checkRemoteCog);
+    }
     window.addEventListener('gpmap:modalclosing', event => {
-        if (event.detail?.modalId !== 'uploadModal' || !rasterSelection) return;
+        if (event.detail?.modalId !== 'uploadModal') return;
         clearGeoTiffSelection();
         syncGeoTiffUploadAction();
     });
     window.addEventListener('gpmap:modalchange', event => {
         if (event.detail?.modalId !== 'uploadModal' || event.detail.isOpen) return;
         clearGeoTiffSelection();
-        if (document.getElementById('dataTypeSelect').value === 'geotiff') {
+        if (isRasterType(document.getElementById('dataTypeSelect').value)) {
             document.getElementById('dataTypeSelect').value = 'shapefile';
             updateDataSection();
         }

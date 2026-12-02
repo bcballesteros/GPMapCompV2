@@ -2,6 +2,7 @@ import { GeoTIFF, getDecoder } from 'geotiff';
 import { GeoTiffError, workerRetry } from './geotiff-errors.js';
 import { validateGeoTiffFile } from './geotiff-policy.js';
 import { readRasterCrs } from './geotiff-crs.js';
+import { openRemoteCogSource } from './geotiff-remote.js';
 import { canPrepareGeoTiffStrips, planGeoTiffStripPyramid, prepareGeoTiffStripPyramid } from './geotiff-strip-pyramid.js';
 
 const corrupt = (detail, cause) => new GeoTiffError('corrupt', `${detail} Obtain a fresh copy or re-export it from a GIS.`, { cause });
@@ -18,16 +19,16 @@ async function readTiff(operation, context) {
 
 // geotiff.js probes 1024 bytes for an IFD, even near EOF. Clip that
 // speculative read, and charge every metadata read against the budget.
-function localReader(file, policy) {
+function boundedReader(size, policy, readBytes) {
     let remaining = policy.metadataBytes;
     return {
         metadata: true,
-        async fetch(slices) {
+        async fetch(slices, signal) {
             return Promise.all(slices.map(async ({ offset, length }) => {
-                if (!Number.isSafeInteger(offset) || offset < 0 || offset >= file.size || !integer(length)) {
+                if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size || !integer(length)) {
                     throw corrupt('A TIFF byte range points outside the file.');
                 }
-                const bytes = Math.min(length, file.size - offset);
+                const bytes = Math.min(length, size - offset);
                 if (this.metadata && (remaining -= length) < 0) {
                     throw new GeoTiffError('limit', 'TIFF metadata exceeds the device limit. Re-export a smaller tiled raster.');
                 }
@@ -35,16 +36,20 @@ function localReader(file, policy) {
                     throw new GeoTiffError('limit', 'A stored block exceeds the device limit. Re-export using 256 or 512 pixel tiles.');
                 }
                 if (!this.metadata && bytes !== length) throw corrupt('A raster block extends beyond the end of the file.');
-                try {
-                    const buffer = await file.slice(offset, offset + bytes).arrayBuffer();
-                    if (buffer.byteLength !== bytes) throw new Error('The file returned an incomplete byte range.');
-                    return buffer;
-                } catch (cause) {
-                    throw new GeoTiffError('file', 'Copy or download the file to a local folder and select it again. Check that the file is accessible and has not moved.', { cause });
-                }
+                return readBytes(offset, bytes, this.metadata, signal);
             }));
         }
     };
+}
+
+async function readLocalBytes(file, offset, bytes) {
+    try {
+        const buffer = await file.slice(offset, offset + bytes).arrayBuffer();
+        if (buffer.byteLength !== bytes) throw new Error('The file returned an incomplete byte range.');
+        return buffer;
+    } catch (cause) {
+        throw new GeoTiffError('file', 'Copy or download the file to a local folder and select it again. Check that the file is accessible and has not moved.', { cause });
+    }
 }
 
 function checkDimensions(width, height, policy, canPrepare) {
@@ -106,7 +111,7 @@ function checkLayout(image, policy) {
     return { width, height, samples, color, alphaMode, noData, compression, predictor, tiled, subfile, widthPerBlock, heightPerBlock };
 }
 
-async function checkBlockTable(image, layout, file, policy) {
+async function checkBlockTable(image, layout, size, policy) {
     const { width, height, widthPerBlock, heightPerBlock, samples, tiled, compression } = layout;
     const count = Math.ceil(width / widthPerBlock) * Math.ceil(height / heightPerBlock);
     // Each entry needs at least a short offset and byte count. Check before
@@ -119,19 +124,21 @@ async function checkBlockTable(image, layout, file, policy) {
     const sizes = await tags.loadValue(tiled ? 'TileByteCounts' : 'StripByteCounts');
     if (offsets?.length !== count || sizes?.length !== count) throw corrupt('Invalid TIFF block index.');
     let maxEncoded = 0;
+    let firstBlock = Infinity;
     for (let i = 0; i < count; i++) {
         const offset = offsets[i];
-        const size = sizes[i];
+        const bytes = sizes[i];
         const rows = tiled ? heightPerBlock : Math.min(heightPerBlock, height - i * heightPerBlock);
-        if (offset === 0 && size === 0) throw new GeoTiffError('format', 'Sparse TIFF blocks are unsupported. Re-export with all strips or tiles written.');
-        if (size > policy.blockBytes) throw new GeoTiffError('limit', 'An encoded TIFF block exceeds the device limit. Re-export using 256 or 512 pixel tiles.');
-        if (!integer(offset) || offset < 8 || !integer(size) || offset + size > file.size ||
-            (compression === 1 && size !== widthPerBlock * rows * samples)) {
+        if (offset === 0 && bytes === 0) throw new GeoTiffError('format', 'Sparse TIFF blocks are unsupported. Re-export with all strips or tiles written.');
+        if (bytes > policy.blockBytes) throw new GeoTiffError('limit', 'An encoded TIFF block exceeds the device limit. Re-export using 256 or 512 pixel tiles.');
+        if (!integer(offset) || offset < 8 || !integer(bytes) || offset + bytes > size ||
+            (compression === 1 && bytes !== widthPerBlock * rows * samples)) {
             throw corrupt('A TIFF block has an invalid location or byte size.');
         }
-        maxEncoded = Math.max(maxEncoded, size);
+        maxEncoded = Math.max(maxEncoded, bytes);
+        firstBlock = Math.min(firstBlock, offset);
     }
-    return maxEncoded;
+    return { maxEncoded, firstBlock };
 }
 
 function checkExtent(image, reference) {
@@ -166,7 +173,18 @@ function checkExtent(image, reference) {
 
 export async function openGeoTiff(file, policy) {
     validateGeoTiffFile(file, policy);
-    const reader = localReader(file, policy);
+    const reader = boundedReader(file.size, policy, (offset, length) => readLocalBytes(file, offset, length));
+    return inspectGeoTiff(reader, file.size, policy, file);
+}
+
+export async function openRemoteCog(url, policy) {
+    const source = await openRemoteCogSource(url, policy);
+    const remotePolicy = { ...policy, prepareStrips: false };
+    const reader = boundedReader(source.size, remotePolicy, source.readBytes);
+    return inspectGeoTiff(reader, source.size, remotePolicy);
+}
+
+async function inspectGeoTiff(reader, size, policy, file) {
     const header = new DataView((await reader.fetch([{ offset: 0, length: 8 }]))[0]);
     const byteOrder = header.getUint16(0);
     const magic = header.getUint16(2, byteOrder === 0x4949);
@@ -178,6 +196,8 @@ export async function openGeoTiff(file, policy) {
     const levels = [];
     const seen = new Set();
     let offset = tiff.firstIFDOffset;
+    let firstBlock = Infinity;
+    let lastDirectoryEnd = 0;
     let extent, crs;
     while (offset) {
         if (seen.has(offset)) throw corrupt('The TIFF directory chain contains a loop.');
@@ -187,8 +207,13 @@ export async function openGeoTiff(file, policy) {
         seen.add(offset);
         const image = await readTiff(() => tiff.getImage(levels.length), 'A TIFF image directory could not be read.');
         const layout = await readTiff(() => checkLayout(image, policy), 'TIFF image tags could not be read.');
+        if (!file) {
+            if (!layout.tiled) throw new GeoTiffError('format', 'Remote COGs require internal tiles. Export a Cloud Optimized GeoTIFF.');
+            const count = new DataView((await reader.fetch([{ offset, length: 2 }]))[0]).getUint16(0, tiff.littleEndian);
+            lastDirectoryEnd = Math.max(lastDirectoryEnd, offset + 6 + count * 12);
+        }
         const base = levels[0]?.layout;
-        checkDimensions(layout.width, layout.height, policy, !base && canPrepareGeoTiffStrips(layout, file, policy));
+        checkDimensions(layout.width, layout.height, policy, file && !base && canPrepareGeoTiffStrips(layout, file, policy));
         const previous = levels.at(-1)?.layout;
         if (!base) {
             if (layout.subfile) throw new GeoTiffError('format', 'Export the full-resolution image in the first TIFF directory.');
@@ -206,7 +231,9 @@ export async function openGeoTiff(file, policy) {
             await readTiff(() => checkExtent(image, extent), 'GeoTIFF overview georeferencing tags could not be read.');
             layout.noData = base.noData;
         }
-        const maxEncoded = await readTiff(() => checkBlockTable(image, layout, file, policy), 'The TIFF block index could not be read.');
+        const blocks = await readTiff(() => checkBlockTable(image, layout, size, policy), 'The TIFF block index could not be read.');
+        const { maxEncoded } = blocks;
+        firstBlock = Math.min(firstBlock, blocks.firstBlock);
         const blockWorkBytes = maxEncoded + layout.widthPerBlock * layout.heightPerBlock * layout.samples;
         if (image.fileDirectory.hasTag('GDAL_METADATA')) {
             await readTiff(() => image.getGDALMetadata(0), 'The GDAL metadata could not be read.');
@@ -215,13 +242,16 @@ export async function openGeoTiff(file, policy) {
         offset = image.fileDirectory.nextIFDByteOffset;
     }
     if (!levels.length) throw corrupt('The TIFF contains no raster image directory.');
+    if (!file && lastDirectoryEnd > firstBlock) {
+        throw new GeoTiffError('format', 'Remote COG image directories must precede the tile data. Export an optimized tiled COG.');
+    }
 
     const { width, height, samples } = levels[0].layout;
     const coarsest = levels.at(-1).layout;
     const pixels = width * height;
     const needsOverviews = (pixels > policy.noOverviewPixels || pixels * samples > policy.noOverviewBytes) &&
         (levels.length === 1 || Math.max(coarsest.width, coarsest.height) > policy.overviewAxis);
-    const plan = needsOverviews ? planGeoTiffStripPyramid(levels, crs, file, policy) : null;
+    const plan = file && needsOverviews ? planGeoTiffStripPyramid(levels, crs, file, policy) : null;
     checkDimensions(width, height, policy, Boolean(plan));
     if (needsOverviews && !plan) {
         throw new GeoTiffError('limit', `Export as a tiled GeoTIFF or COG. Build internal tiled overviews down to ${policy.overviewAxis} pixels or less on the longest side, or clip or resample the raster in a GIS.`);
@@ -236,7 +266,7 @@ export async function openGeoTiff(file, policy) {
     const prepare = plan && (progress => readTiff(
         () => prepareGeoTiffStripPyramid(levels[0], plan, unassociate, progress).then(prepared => prepared.reverse()),
         'A compressed TIFF strip could not be decoded.'));
-    return { metadata: { width, height, samples, projectionCode: crs.code, crsLabel: crs.label, extent, overviewCount: levels.length - 1,
+    return { metadata: { width, height, samples, encodedBytes: size, projectionCode: crs.code, crsLabel: crs.label, extent, overviewCount: levels.length - 1,
         preparedOverviewCount: plan ? plan.length - 1 : 0,
         reprojectionRatio: Math.max(1, ...pixelAspects),
         blockWorkBytes: displayLevels.map(level => level.blockWorkBytes),
@@ -247,7 +277,7 @@ export async function openGeoTiff(file, policy) {
 
 const unassociate = (channel, alpha) => Math.min(255, Math.round(channel * 255 / alpha));
 
-export async function readGeoTiffTile(level, x, y, tileWidth, tileHeight) {
+export async function readGeoTiffTile(level, x, y, tileWidth, tileHeight, signal) {
     const { image, layout } = level;
     const { width, height, samples, tiled, widthPerBlock, heightPerBlock, color, noData, alphaMode } = layout;
     const left = x * tileWidth;
@@ -277,7 +307,7 @@ export async function readGeoTiffTile(level, x, y, tileWidth, tileHeight) {
                 }
             })
         };
-        const raster = await readTiff(() => image.readRasters({ window: [left, row, right, end], interleave: true, pool }),
+        const raster = await readTiff(() => image.readRasters({ window: [left, row, right, end], interleave: true, pool, signal }),
             'A compressed TIFF block could not be decoded.');
         for (let dy = row; dy < end; dy++) {
             let target = ((dy - top) * tileWidth) * 4;

@@ -845,8 +845,9 @@ export function addLayerItem(name, color, featureCount, options = {}) {
     const polygonFillColor = record?.polygonFillColor || color;
     const polygonStrokeColor = record?.polygonStrokeColor || color;
     const polygonStrokeWidthValue = Math.round(record?.polygonStrokeWidth ?? DEFAULT_POLYGON_STROKE_WIDTH);
-    const statsText = record?.isRaster ? `GeoTIFF · ${record.sourceCrs}` : layerSubtitle(sourceType, featureCount);
-    const statsTitle = record?.isRaster ? `${statsText} · ${record.sourceFileName}` : statsText;
+    const rasterLabel = record?.sourceFormat === 'remote-cog' ? 'Remote COG' : 'GeoTIFF';
+    const statsText = record?.isRaster ? `${rasterLabel} · ${record.sourceCrs}` : layerSubtitle(sourceType, featureCount);
+    const statsTitle = record?.isRaster && record.sourceFileName ? `${statsText} · ${record.sourceFileName}` : statsText;
 
     // Build controls strictly by geometry type. WMS only gets opacity.
     let colorControl = '';

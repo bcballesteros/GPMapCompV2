@@ -6,6 +6,7 @@ const labels = {
     startup: 'The GeoTIFF reader could not start.',
     module: 'A GeoTIFF reader module could not load.',
     file: 'The browser could not read the GeoTIFF file.',
+    remote: 'The browser could not read the remote COG.',
     timeout: 'The GeoTIFF reader timed out.',
     protocol: 'The browser could not exchange data with the GeoTIFF reader.',
     worker: 'The GeoTIFF reader stopped unexpectedly.'

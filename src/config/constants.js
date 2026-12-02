@@ -11,3 +11,5 @@ export const DEFAULT_SVG_BASE_SIZE = 24;
 export const DEFAULT_SVG_BASE_SCALE = 1;
 export const WMS_URL = 'http://192.168.8.87:8080/geoserver/wms';
 export const GEOPORTAL_WMS_URL = 'https://geoserver.geoportal.gov.ph/geoserver/geoportal/wms';
+// Enable after endpoint qualification and manual acceptance.
+export const REMOTE_COG_ENABLED = false;

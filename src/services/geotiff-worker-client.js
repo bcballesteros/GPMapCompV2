@@ -27,9 +27,10 @@ export function openGeoTiffReader(url) {
 
     function finish(error, value) {
         if (!request) return;
-        const { resolve, reject, timer } = request;
+        const { resolve, reject, timer, signal, cancel } = request;
         request = null;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
         if (error) reject(error);
         else resolve(value);
     }
@@ -52,6 +53,7 @@ export function openGeoTiffReader(url) {
     }
 
     function dispatch(options) {
+        if (request.signal?.aborted) return finish(request.signal.reason);
         const detail = options.prepare
             ? 'Preparation did not finish within 60 seconds. Try a tiled GeoTIFF with internal overviews or clip the raster.'
             : 'No read completed within 15 seconds. Try a local copy or a smaller tiled GeoTIFF with internal overviews.';
@@ -59,6 +61,7 @@ export function openGeoTiffReader(url) {
             detail), phase()), options.prepare ? 60000 : deadlineMs);
         try {
             worker.postMessage({ id: request.id, ...options });
+            request.signal?.addEventListener('abort', request.cancel, { once: true });
         } catch (cause) {
             fail(new GeoTiffError('protocol', workerRetry), phase(), describeReaderError(cause));
         }
@@ -77,7 +80,8 @@ export function openGeoTiffReader(url) {
             return;
         }
         if (!ready || !request || data?.id !== request.id) return;
-        if (data.error) {
+        if (request.signal?.aborted) finish(request.signal.reason);
+        else if (data.error) {
             const error = new GeoTiffError(data.error.code, data.error.detail);
             if (fatalCodes.has(error.code)) fail(error, phase(), data.diagnostic);
             else finish(error);
@@ -103,12 +107,17 @@ export function openGeoTiffReader(url) {
         assertOpen() {
             if (closed) throw closed;
         },
-        read(options, onProgress) {
+        read(options, onProgress, signal) {
             if (closed) return Promise.reject(closed);
             if (request) return Promise.reject(new Error('A GeoTIFF read is already pending.'));
             return new Promise((resolve, reject) => {
-                request = { id: ++nextId, phase: options.file ? 'metadata' : options.prepare ? 'preparation' : 'tile',
-                    options, onProgress, resolve, reject };
+                const id = ++nextId;
+                const cancel = () => {
+                    try { worker.postMessage({ cancel: id }); }
+                    catch (cause) { fail(new GeoTiffError('protocol', workerRetry), phase(), describeReaderError(cause)); }
+                };
+                request = { id, phase: options.file || options.remoteUrl ? 'metadata' : options.prepare ? 'preparation' : 'tile',
+                    options, onProgress, signal, cancel, resolve, reject };
                 if (ready) dispatch(options);
             });
         }

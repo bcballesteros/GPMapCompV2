@@ -48,7 +48,8 @@ const importHelp = {
     kml: help('Import KML', 'Choose a .kml file with map features, then choose Upload.'),
     csv: help('Import CSV points', 'Choose a CSV with latitude and longitude columns, then choose Upload to plot the coordinates.'),
     geopackage: help('Import a vector GeoPackage', 'Choose a .gpkg file to list the vector feature tables available to import.'),
-    geotiff: help('Import a local GeoTIFF', 'Choose a north-up 8-bit GeoTIFF or local COG with an embedded CRS. After validation, choose Upload.')
+    geotiff: help('Import a local GeoTIFF', 'Choose a north-up 8-bit GeoTIFF or local COG with an embedded CRS. After validation, choose Upload.'),
+    'remote-cog': help('Add a remote COG', 'Enter a direct HTTPS URL and choose Check URL. After validation, choose Add Layer.')
 };
 
 const drawingInstructions = {

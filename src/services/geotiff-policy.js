@@ -36,10 +36,14 @@ export function getGeoTiffPolicy(device = globalThis.navigator) {
 
 export function validateGeoTiffFile(file, policy) {
     if (!file || !/\.tiff?$/i.test(file.name)) throw new GeoTiffError('format', 'Choose a local .tif or .tiff file.');
-    if (file.size > policy.fileMiB * MIB) {
+    validateGeoTiffSize(file.size, policy);
+}
+
+export function validateGeoTiffSize(size, policy) {
+    if (size > policy.fileMiB * MIB) {
         throw new GeoTiffError('limit', `This device allows GeoTIFF files up to ${policy.fileMiB} MiB. Clip the raster or export a smaller file in a GIS.`);
     }
-    if (file.size < 8) throw new GeoTiffError('corrupt', 'The file is too short to contain a TIFF header. Obtain a fresh copy or re-export it from a GIS.');
+    if (size < 8) throw new GeoTiffError('corrupt', 'The file is too short to contain a TIFF header. Obtain a fresh copy or re-export it from a GIS.');
 }
 
 export function rasterVisibilityLimitMessage(policy) {

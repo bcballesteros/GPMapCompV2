@@ -18,15 +18,13 @@ function syncAddDataFooter(activeTab) {
 
     activeSource = TAB_NAMES.includes(activeTab) ? activeTab : 'upload';
     const isUpload = activeSource === 'upload';
-    primaryAction.innerHTML = isUpload
-        ? '<i class="fas fa-upload"></i> Upload'
-        : '<i class="fas fa-check"></i> Done';
-    const uploadIsBusy = isUpload && primaryAction.dataset.uploadBusy === 'true';
-    primaryAction.disabled = uploadIsBusy;
-    if (!uploadIsBusy) {
+    if (isUpload) {
+        syncGeoTiffUploadAction();
+    } else {
+        primaryAction.innerHTML = '<i class="fas fa-check"></i> Done';
+        primaryAction.disabled = false;
         primaryAction.removeAttribute('aria-busy');
     }
-    if (isUpload && document.getElementById('dataTypeSelect').value === 'geotiff') syncGeoTiffUploadAction();
 }
 
 function activateTab(name, { focus = false } = {}) {

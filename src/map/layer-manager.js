@@ -171,11 +171,11 @@ export function canShowRasterLayer() {
     return visible < getGeoTiffPolicy().visibleLayers;
 }
 
-export function addRasterLayer(layerName, layer, { metadata, file, policy }) {
+export function addRasterLayer(layerName, layer, { metadata, sourceFileName, remote, policy }) {
     if (!canShowRasterLayer()) throw new Error(rasterVisibilityLimitMessage(policy));
     const record = {
         layer, source: layer.getSource(), isRaster: true, opacity: 1,
-        sourceFormat: 'geotiff', sourceFileName: file.name, sourceCrs: metadata.crsLabel,
+        sourceFormat: remote ? 'remote-cog' : 'geotiff', sourceFileName, sourceCrs: metadata.crsLabel,
         layerExtent: metadata.extent, layerExtentProjection: metadata.projectionCode
     };
     const map = getMap();

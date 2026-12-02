@@ -145,7 +145,152 @@ async function outputCanvas(blob, format) {
     return canvas;
 }
 
-async function runGeoTiffBrowser(fixtures) {
+async function openRemoteCogPicker() {
+    openAddGeospatialData();
+    await waitFor(() => byId('uploadModal').classList.contains('visible'), 'remote COG picker');
+    const selector = byId('dataTypeSelect');
+    selector.value = 'remote-cog';
+    selector.dispatchEvent(new Event('change', { bubbles: true }));
+    const input = byId('remoteCogUrl');
+    check(input.labels[0]?.textContent === 'Remote COG URL' && !byId('remoteCogFields').hidden, 'Remote URL accessible label');
+    return input;
+}
+
+function checkCogUrl(url) {
+    const input = byId('remoteCogUrl');
+    input.value = url;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const add = byId('addDataPrimaryAction');
+    check(add.disabled && add.getAttribute('aria-busy') === 'true', 'Add Layer waits for URL validation');
+}
+
+function cogEndpoint(origin, testCase = 'good') {
+    return `${origin}/cog?case=${testCase}&signature=e4-test-signature`;
+}
+
+async function rangeStats(origin, testCase = 'good') {
+    return (await fetch(`${origin}/stats?case=${testCase}`, { cache: 'no-store' })).json();
+}
+
+async function waitForRange(origin, testCase, predicate) {
+    const start = performance.now();
+    for (;;) {
+        const requests = await rangeStats(origin, testCase);
+        if (predicate(requests)) return requests;
+        check(performance.now() - start < 3500, `Range did not settle (${testCase}): ${JSON.stringify(requests)}`);
+        await delay(40);
+    }
+}
+
+function rangeTotals(requests) {
+    return { requests: requests.length, bytes: requests.reduce((sum, entry) => sum + entry.sent, 0) };
+}
+
+async function waitForCogFrame(map) {
+    let complete = false;
+    map.once('rendercomplete', () => { complete = true; });
+    map.render();
+    await waitFor(() => complete, 'complete remote COG frame');
+}
+
+async function checkRemoteCogFailures(origin) {
+    await openRemoteCogPicker();
+    const count = Object.keys(records()).length;
+    for (const [url, feedback] of [
+        ['http://example.org/not-https.tif', /direct HTTPS URL/],
+        ['https://drive.google.com/file/d/example/view', /Google Drive links require/],
+        [cogEndpoint(origin, 'full'), /HTTP 206 with an exact Content-Range/],
+        [cogEndpoint(origin, 'cors'), /HTTP 206 with an exact Content-Range/],
+        [cogEndpoint(origin, 'range'), /HTTP 206 with an exact Content-Range/],
+        [cogEndpoint(origin, 'oversize'), /exceeds device limits/],
+        [cogEndpoint(origin, 'rate'), /rate limiting/],
+        [cogEndpoint(origin, 'expired'), /fresh direct HTTPS link/],
+        [cogEndpoint(origin, 'changed'), /remote file changed/],
+        [cogEndpoint(origin, 'strips'), /require internal tiles/],
+        [cogEndpoint(origin, 'stall'), /range request timed out/]
+    ]) {
+        checkCogUrl(url);
+        await waitFor(() => feedback.test(byId('geotiffFeedback').textContent), `remote endpoint rejection (${feedback})`);
+        check(Object.keys(records()).length === count && byId('addDataPrimaryAction').disabled, 'Rejected remote endpoint never registers');
+    }
+    for (const testCase of ['full', 'oversize']) {
+        const rejected = await waitForRange(origin, testCase, requests => requests[0]?.closed);
+        check(rejected.length === 1 && rejected[0].range === 'bytes=0-7' && rejected[0].sent === 0, `${testCase} response rejected from headers alone`);
+    }
+    checkCogUrl(cogEndpoint(origin, 'stall'));
+    await waitForRange(origin, 'stall', requests => requests.length === 2);
+    await close('uploadModal');
+    check(!byId('remoteCogUrl').value && !byId('geotiffFeedback').textContent && Object.keys(records()).length === count, 'Close clears pending remote input and state');
+    await waitForRange(origin, 'stall', requests => requests.every(entry => entry.closed));
+
+    await openRemoteCogPicker();
+    checkCogUrl(cogEndpoint(origin, 'tile-stall'));
+    await waitFor(() => !byId('addDataPrimaryAction').disabled, 'valid metadata for stalled tile');
+    byId('addDataPrimaryAction').click();
+    await waitFor(() => records()['Remote COG'] && !byId('uploadModal').classList.contains('active'), 'stalled tile layer registration');
+    const stalledTile = entry => entry.sent === 0;
+    await waitForRange(origin, 'tile-stall', requests => requests.some(entry => stalledTile(entry) && !entry.closed));
+    item('Remote COG').querySelector('.layer-toggle').click();
+    await waitForRange(origin, 'tile-stall', requests => requests.filter(stalledTile).every(entry => entry.closed));
+    await removeRaster('Remote COG');
+}
+
+function checkRemoteCogUnavailable() {
+    check(!byId('dataTypeSelect').querySelector('option[value="remote-cog"]') &&
+        byId('remoteCogFields').hidden && byId('remoteCogCheck').disabled, 'Remote COG entry points are disabled');
+    check(!document.querySelector('.empty-state-formats')?.textContent.includes('Remote COG'), 'Workspace advertises released formats');
+}
+
+async function addRemoteCog(map, remoteOrigin, rgba) {
+    const ranges = {};
+    await openRemoteCogPicker();
+    checkCogUrl(cogEndpoint(remoteOrigin));
+    await waitFor(() => !byId('addDataPrimaryAction').disabled, 'remote COG admission');
+    check(!records()['Remote COG'] && !Object.values(testState.currentLayerData).some(value => typeof value === 'string' && value.includes('e4-test-signature')) &&
+        /Ready to add/.test(byId('geotiffFeedback').textContent), 'Remote metadata stays separate from layer registration and the URL');
+    ranges.metadata = rangeTotals(await rangeStats(remoteOrigin));
+    check(ranges.metadata.bytes < rgba.length / 4, 'Metadata transfer is below one quarter of the fixture');
+    check(byId('addDataPrimaryAction').getBoundingClientRect().bottom <= innerHeight, 'Desktop Add Layer footer is visible');
+    const view = map.getView();
+    view.setCenter(fromLonLat(120.6, 14.6));
+    view.setResolution(720);
+    let fitCenter;
+    const holdOverview = ({ detail }) => {
+        if (detail.key !== 'uploadedLayers' || !detail.value['Remote COG']) return;
+        window.removeEventListener('gpmap:statechange', holdOverview);
+        // Inspect the fit target after registration and hold the coarse view before the next animation frame.
+        queueMicrotask(() => {
+            fitCenter = view.getState().nextCenter ?? view.getCenter();
+            view.cancelAnimations();
+            view.setResolution(720);
+        });
+    };
+    window.addEventListener('gpmap:statechange', holdOverview);
+    try {
+        byId('addDataPrimaryAction').click();
+        await waitFor(() => fitCenter, 'remote COG registration');
+    } finally {
+        window.removeEventListener('gpmap:statechange', holdOverview);
+    }
+    closePixel(fitCenter, fromLonLat(120.5, 14.5006), 200, 'automatic Web Mercator fit target');
+    await waitFor(() => !byId('uploadModal').classList.contains('active'), 'remote picker dismissal');
+    check(!byId('remoteCogUrl').value, 'Registration clears the URL input');
+    await waitForCogFrame(map);
+    const firstPaint = await rangeStats(remoteOrigin);
+    ranges.firstPaint = rangeTotals(firstPaint);
+    check(ranges.firstPaint.bytes < rgba.length / 2 && firstPaint.some(entry => entry.range === 'bytes=1676-2926') &&
+        firstPaint.every(entry => Number(entry.range.split(/=|-/)[1]) < 4987), `First paint fetches an overview and leaves native tiles unread: ${JSON.stringify(firstPaint)}`);
+    view.setCenter(fromLonLat(120.3, 14.6));
+    view.setResolution(30);
+    await waitForCogFrame(map);
+    const zoomed = await rangeStats(remoteOrigin);
+    ranges.panZoom = rangeTotals(zoomed);
+    check(zoomed.slice(firstPaint.length).some(entry => Number(entry.range.split(/=|-/)[1]) >= 4987), 'Pan and zoom request native-resolution tiles');
+    return ranges;
+}
+
+async function runGeoTiffBrowser(fixtures, remoteOrigin, verifyFailures) {
     await waitFor(() => testState.map && document.body.classList.contains('app-ready'), 'app startup');
     const map = testState.map;
     check(!performance.getEntriesByType('resource').some(entry => /geotiff-service|geotiff\.worker/.test(entry.name)), 'Raster engine is lazy');
@@ -155,6 +300,7 @@ async function runGeoTiffBrowser(fixtures) {
     check(Object.keys(records()).length === 0 && byId('addDataPrimaryAction').disabled &&
         /Unsupported GeoTIFF format/.test(byId('geotiffFeedback').textContent), 'Invalid TIFF never registers');
     checkUploadBox();
+    if (!remoteOrigin) checkRemoteCogUnavailable();
     const tiffHeader = new Uint8Array([73, 73, 42, 0, 32, 0, 0, 0]);
     chooseFile('geotiffInput', tiffHeader, 'truncated.tif');
     await waitFor(() => /damaged or incomplete/.test(byId('geotiffFeedback').textContent), 'corrupt TIFF feedback');
@@ -214,15 +360,24 @@ async function runGeoTiffBrowser(fixtures) {
     await waitFor(() => !byId('uploadModal').classList.contains('active'), 'saved features import');
 
     const timings = {};
-    timings.rgba = await addRaster(rgba, 'rgba-cog.tif', 'Rgba Cog');
-    const cog = records()['Rgba Cog'];
+    const name = remoteOrigin ? 'Remote COG' : 'Rgba Cog';
+    let ranges;
+    if (remoteOrigin) {
+        const start = performance.now();
+        ranges = await addRemoteCog(map, remoteOrigin, rgba);
+        timings.rgba = Math.round(performance.now() - start);
+    } else {
+        timings.rgba = await addRaster(rgba, 'rgba-cog.tif', name);
+    }
+    const cog = records()[name];
     const operational = map.getLayers().getArray().filter(layer => layer.getSource?.()?.getFeatures?.()
         .some(feature => feature.get('isAnnotation') || feature.get('measurementType')));
     check(operational.length === 2 && operational.every(layer => (layer.getZIndex() ?? 0) > cog.layer.getZIndex()), 'Pre-existing annotations and measurements stay above new rasters');
-    closePixel(map.getView().getCenter(), fromLonLat(120.5, 14.5006), 200, 'automatic Web Mercator fit');
     check(cog.source.getTileGrid().getResolutions().length === 3, 'COG overview tile grid');
-    const card = item('Rgba Cog');
-    check(card.textContent.includes('EPSG:4326') && !card.querySelector('.polygon-sld-import, .vector-sld-import, .color-picker'), 'Raster controls and CRS');
+    const card = item(name);
+    check(cog.sourceFormat === (remoteOrigin ? 'remote-cog' : 'geotiff') &&
+        card.textContent.includes(`${remoteOrigin ? 'Remote COG' : 'GeoTIFF'} · EPSG:4326`) &&
+        !card.innerHTML.includes('e4-test-signature') && !card.querySelector('.polygon-sld-import, .vector-sld-import, .color-picker'), 'Raster controls and CRS');
     check(byId('attributeTableButton').hidden && byId('featureLabelsToggle').closest('label').hidden, 'Vector-only Layer Information is hidden');
     card.querySelector('.layer-actions-trigger').click();
     document.querySelector('[data-layer-floating-root] [data-action="rename"]').click();
@@ -289,7 +444,7 @@ async function runGeoTiffBrowser(fixtures) {
         byId('shareFormat').value = format;
         check(await sendMap(), `mock ${format} Share accepted`);
         const payload = shared.at(-1);
-        check(payload.format === format && payload.recipientEmails[0] === 'recipient@example.test', 'Share payload fields');
+        check(payload.format === format && payload.recipientEmails[0] === 'recipient@example.test' && !JSON.stringify(payload).includes('e4-test-signature'), 'Share sends the rendered output without the remote URL');
         compareComposition(await outputCanvas(new Blob([decode(payload.imageData)]), format), [82, 77, 151, 255], 8);
     }
     await close('shareModal');
@@ -341,11 +496,17 @@ async function runGeoTiffBrowser(fixtures) {
     check(!await sendMap() && shared.length === formats.length && /GeoTIFF/.test(byId('shareFeedback').textContent), 'Broken visible raster prevents a Share request');
     await close('shareModal');
     await removeRaster('Broken Cog');
+    if (remoteOrigin) {
+        if (verifyFailures) await checkRemoteCogFailures(remoteOrigin);
+        const finalRanges = await rangeStats(remoteOrigin);
+        ranges.afterOutput = rangeTotals(finalRanges);
+        check(finalRanges.every(entry => /^bytes=\d+-\d+$/.test(entry.range) && entry.sent > 0 && entry.sent < rgba.length), 'Every remote read is a bounded single-range request');
+    }
     check(!errors.length, `Unexpected browser errors: ${errors.join(' / ')}`);
-    return { timings, formats, shareRequests: shared.length };
+    return { timings, formats, ranges, shareRequests: shared.length };
 }
 
-async function inspectGeoTiffDrawer(bytes) {
+async function inspectGeoTiffDrawer(bytes, remoteEnabled) {
     await waitFor(() => matchMedia('(max-width: 1024px), (max-height: 480px)').matches, 'drawer breakpoint');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const drawerTrigger = document.querySelector('.drawer-trigger[aria-controls="toolsSidebar"]');
@@ -364,6 +525,13 @@ async function inspectGeoTiffDrawer(bytes) {
     const body = dialog.querySelector('.modal-body');
     const bounds = dialog.getBoundingClientRect();
     check(bounds.width <= innerWidth && bounds.height <= innerHeight && body.scrollWidth <= body.clientWidth + 1, 'Modal fits the drawer viewport');
+    if (remoteEnabled) {
+        await openRemoteCogPicker();
+        check(body.scrollWidth <= body.clientWidth + 1 && byId('addDataPrimaryAction').getBoundingClientRect().bottom <= innerHeight, 'Remote COG controls fit the drawer viewport');
+        openAddGeospatialData('geotiff');
+    } else {
+        checkRemoteCogUnavailable();
+    }
     chooseFile('geotiffInput', decode(bytes), 'drawer.tif');
     await waitFor(() => !byId('addDataPrimaryAction').disabled, 'drawer file validation');
     check(byId('addDataPrimaryAction').getBoundingClientRect().bottom <= innerHeight, 'Upload is reachable');
