@@ -3,6 +3,7 @@ import { MapRenderError, observeMapRender } from '../services/map-render-readine
 import { getNamriaOutputTileError, NamriaOutputError, setNamriaOutputTileLoader } from '../services/namria-output-tiles.js';
 import { cloneRasterLayer, isRasterLayer, rasterIntersectsView, waitForRasterSource } from '../map/raster-layer.js';
 import { getGeoTiffPolicy } from '../services/geotiff-policy.js';
+import { beginGeoTiffOutputFrame, RasterBudgetError, reserveGeoTiffCanvases } from '../services/geotiff-render-budget.js';
 import { getLayerRecord, getMap, getState } from '../state/store.js';
 import { closeModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
@@ -313,7 +314,7 @@ function cloneXyzSource(source) {
     return clonedSource;
 }
 
-function cloneMapLayer(layer, snapshotResolution) {
+function cloneMapLayer(layer, snapshotResolution, rasterScope) {
     const source = layer.getSource?.();
     if (!source) {
         return null;
@@ -330,7 +331,7 @@ function cloneMapLayer(layer, snapshotResolution) {
         maxZoom: layer.getMaxZoom(),
         properties: { basemapId: layer.get('basemapId'), name: layer.get('name') }
     };
-    if (isRasterLayer(layer)) return cloneRasterLayer(layer, commonOptions);
+    if (isRasterLayer(layer)) return cloneRasterLayer(layer, commonOptions, rasterScope);
 
     if (layer instanceof ol.layer.Vector) {
         let vectorSource = source;
@@ -430,16 +431,24 @@ function bindPreviewSyncListeners() {
     window.addEventListener('gpmap:statechange', event => {
         if (event.detail?.key === 'uploadedLayers') scheduleSync('records');
     });
+    window.addEventListener('gpmap:modalchange', ({ detail }) => {
+        const kind = detail.modalId === 'exportModal' ? 'export' : detail.modalId === 'shareModal' ? 'share' : null;
+        if (!kind || detail.isOpen) return;
+        const state = previewStates[kind];
+        state.renderToken++;
+        state.pending = false;
+        clearOutputPreview(kind);
+    });
     previewListenersBound = true;
     debugPreview('bindPreviewSyncListeners:bound');
 }
 
-function rebuildMapLayers(targetMap, sourceMap) {
+function rebuildMapLayers(targetMap, sourceMap, rasterScope) {
     const targetLayers = targetMap.getLayers();
     targetLayers.clear();
 
     sourceMap.getLayers().forEach((layer, index) => {
-        const clonedLayer = cloneMapLayer(layer, index);
+        const clonedLayer = cloneMapLayer(layer, index, rasterScope);
         if (clonedLayer) {
             targetLayers.push(clonedLayer);
         }
@@ -487,24 +496,17 @@ export async function generateMapOutput(format) {
         throw new Error(`Unsupported map output format: ${format}`);
     }
 
-    const canvas = await renderMapToCanvas();
-    let blob;
-
-    if (format === 'pdf') {
-        blob = await createPdfBlobFromCanvas(canvas);
-        if (!(blob instanceof Blob)) {
-            throw new Error('PDF creation failed');
+    return withMapOutputCanvas(async canvas => {
+        let blob;
+        if (format === 'pdf') {
+            blob = await createPdfBlobFromCanvas(canvas);
+            if (!(blob instanceof Blob)) throw new Error('PDF creation failed');
+        } else {
+            blob = await new Promise(resolve => canvas.toBlob(resolve, outputFormat.mimeType, outputFormat.quality));
+            if (!blob) throw new Error(`Could not convert rendered canvas to ${format.toUpperCase()} Blob`);
         }
-    } else {
-        blob = await new Promise((resolve) => {
-            canvas.toBlob(resolve, outputFormat.mimeType, outputFormat.quality);
-        });
-        if (!blob) {
-            throw new Error(`Could not convert rendered canvas to ${format.toUpperCase()} Blob`);
-        }
-    }
-
-    return { blob, format, mimeType: outputFormat.mimeType, extension: outputFormat.extension };
+        return { blob, format, mimeType: outputFormat.mimeType, extension: outputFormat.extension };
+    });
 }
 
 function getLocalExportDate() {
@@ -701,6 +703,8 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
     const tileRequests = new AbortController();
     let exportMap = null;
     let observer = null;
+    let rasterScope, mapCanvas;
+    const cancelRasterRender = () => observer?.dispose();
     let mainSources = new Set();
     const rasterFrames = new Map();
     let rasters = [];
@@ -708,6 +712,11 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
     try {
         const mainView = mainMap.getView();
         const hasRaster = mainMap.getLayers().getArray().some(isRasterLayer);
+        const policy = hasRaster && getGeoTiffPolicy();
+        if (policy) {
+            rasterScope = beginGeoTiffOutputFrame(policy);
+            rasterScope.signal.addEventListener('abort', cancelRasterRender, { once: true });
+        }
         // Retain ownership information even if live layers change while waiting.
         mainSources = new Set(mainMap.getLayers().getArray().map((layer) => layer.getSource?.()));
         exportMap = new ol.Map({
@@ -715,7 +724,7 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
             interactions: [],
             layers: [],
             pixelRatio: 1,
-            ...(hasRaster && { maxTilesLoading: getGeoTiffPolicy().tileLoads }),
+            ...(policy && { maxTilesLoading: policy.tileLoads }),
             view: new ol.View({
                 center: mainView.getCenter(),
                 resolution: mainView.getResolution(),
@@ -726,7 +735,7 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
 
         // No target means OpenLayers cannot request tiles while layers and the
         // final view are configured. Observe fresh sources before setTarget().
-        rebuildMapLayers(exportMap, mainMap);
+        rebuildMapLayers(exportMap, mainMap, rasterScope);
         const namria = exportMap.getLayers().getArray().find(layer => layer.get('basemapId') === 'namria');
         if (namria?.getSource() instanceof ol.source.XYZ) {
             setNamriaOutputTileLoader(namria.getSource(), tileRequests.signal);
@@ -737,7 +746,7 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
             rasterIntersectsView(layer, exportMap.getView(), [width, height]));
         if (rasters.length) {
             try {
-                const deadline = AbortSignal.timeout(15000);
+                const deadline = AbortSignal.any([AbortSignal.timeout(15000), rasterScope.signal]);
                 await Promise.all(rasters.map(layer => waitForRasterSource(layer.getSource(), deadline)));
             } catch (error) {
                 throw new RasterRenderError(`GeoTIFF output could not initialize. ${error.message}`);
@@ -746,6 +755,7 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
                 layer.on('postrender', event => rasterFrames.set(layer, event.context));
             }
         }
+        rasterScope?.signal.throwIfAborted();
         observer = observeMapRender(exportMap, {
             sources: getVisibleLayerSources(exportMap),
             rejectLoadErrors: true,
@@ -758,13 +768,14 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
         try {
             await observer.ready;
         } catch (error) {
+            rasterScope?.signal.throwIfAborted();
             if (rasters.length && !(error instanceof NamriaOutputError)) {
                 throw new RasterRenderError(`${error.message}. Check the visible GeoTIFF and map service layers before retrying.`);
             }
             throw error;
         }
 
-        const mapCanvas = createExportCanvas(width, height);
+        mapCanvas = createExportCanvas(width, height);
         const mapContext = mapCanvas.getContext('2d');
 
         if (!mapContext) {
@@ -778,6 +789,7 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
             // Redraw the confirmed frame and copy all canvases in the same task.
             rasterFrames.clear();
             exportMap.renderSync();
+            rasterScope.signal.throwIfAborted();
             for (const layer of rasters) {
                 const gl = rasterFrames.get(layer);
                 if (!gl || gl.isContextLost() || !gl.drawingBufferWidth || !gl.drawingBufferHeight ||
@@ -800,8 +812,12 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
         }
 
         debugPreview('static-output:capture', { attempt, ...observer.snapshot() });
-        return mapCanvas;
+        const capture = mapCanvas;
+        mapCanvas = undefined;
+        return capture;
     } catch (error) {
+        if (mapCanvas) mapCanvas.width = mapCanvas.height = 0;
+        rasterScope?.signal.throwIfAborted();
         if (rasters.length && !(error instanceof RasterRenderError || error instanceof NamriaOutputError)) {
             throw new RasterRenderError('GeoTIFF output could not be rendered. Check WebGL and try hiding other raster layers.', { cause: error });
         }
@@ -820,24 +836,16 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
                 ownedSources.forEach((source) => source.dispose());
             }
         } finally {
+            rasterScope?.signal.removeEventListener('abort', cancelRasterRender);
+            rasterScope?.close();
             target.remove();
         }
     }
 }
 
 let outputQueue = Promise.resolve();
-
-async function renderExportMapToCanvas(mainMap, width, height) {
-    const previous = outputQueue;
-    let release;
-    outputQueue = new Promise(resolve => { release = resolve; });
-    await previous;
-    try {
-        return await renderExportMapAttempts(mainMap, width, height);
-    } finally {
-        release();
-    }
-}
+let outputRequests = 0;
+const maxOutputRequests = 4; // Export, Share and one preview request per modal.
 
 async function renderExportMapAttempts(mainMap, width, height) {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -855,7 +863,13 @@ async function renderExportMapAttempts(mainMap, width, height) {
     }
 }
 
-export async function renderMapToCanvas() {
+// Direct callers take ownership of the canvas. Export, Share and the modals
+// use the managed path so their canvas leases cover encoding or display.
+export function renderMapToCanvas() {
+    return withMapOutputCanvas();
+}
+
+async function withMapOutputCanvas(useCanvas) {
     const mainMap = getMap();
     if (!mainMap) {
         throw new Error('Map is not ready');
@@ -867,8 +881,18 @@ export async function renderMapToCanvas() {
     const view = mainMap.getView();
     const originalSources = new Set(mainMap.getLayers().getArray().map(layer => layer.getSource?.()));
     const snapshotLayers = [];
-    let snapshotMap;
-    let mapCanvas;
+    let snapshotMap, mapCanvas, exportCanvas, releaseBytes;
+    let retained = false;
+    const releaseCanvas = () => {
+        if (exportCanvas) exportCanvas.width = exportCanvas.height = 0;
+        exportCanvas = undefined;
+        releaseBytes?.();
+    };
+    if (outputRequests >= maxOutputRequests) throw new MapRenderError('Map output is busy. Wait for the current output to finish and try again.');
+    outputRequests++;
+    const previous = outputQueue;
+    let releaseTurn;
+    outputQueue = new Promise(resolve => { releaseTurn = resolve; });
     try {
         mainMap.getLayers().forEach(layer => {
             if (isRasterLayer(layer) && (!layer.isVisible(view) || layer.getOpacity() === 0 ||
@@ -896,9 +920,14 @@ export async function renderMapToCanvas() {
             measureContext.font = legendFont(bold); return measureContext.measureText(text).width;
         });
         assertOutputSize(layout.width, layout.height);
-        mapCanvas = await renderExportMapToCanvas(snapshotMap, width, mapHeight);
+        await previous;
+        const mapBytes = width * mapHeight * 4;
+        if (snapshotLayers.some(isRasterLayer)) {
+            releaseBytes = reserveGeoTiffCanvases(mapBytes + layout.width * layout.height * 4, getGeoTiffPolicy());
+        }
+        mapCanvas = await renderExportMapAttempts(snapshotMap, width, mapHeight);
 
-        const exportCanvas = createExportCanvas(layout.width, layout.height);
+        exportCanvas = createExportCanvas(layout.width, layout.height);
         const context = exportCanvas.getContext('2d');
 
         if (!context) {
@@ -919,6 +948,9 @@ export async function renderMapToCanvas() {
             width,
             mapHeight
         );
+        mapCanvas.width = mapCanvas.height = 0;
+        mapCanvas = undefined;
+        releaseBytes?.(mapBytes);
 
         await drawExportNorthArrow(
             context,
@@ -929,12 +961,37 @@ export async function renderMapToCanvas() {
         await drawOutputLegend(context, layout, width, groups);
         drawExportFooter(context, layout.width, layout.height, footerHeight, crs, date);
 
-        return exportCanvas;
+        if (!useCanvas) {
+            const result = exportCanvas;
+            exportCanvas = undefined;
+            return result;
+        }
+        return await useCanvas(exportCanvas, () => {
+            retained = true;
+            return releaseCanvas;
+        });
     } finally {
         if (mapCanvas) { mapCanvas.width = 0; mapCanvas.height = 0; }
-        snapshotMap?.dispose();
-        snapshotLayers.forEach(layer => { if (!originalSources.has(layer.getSource())) layer.getSource()?.dispose(); layer.dispose(); });
+        if (!retained) releaseCanvas();
+        try {
+            snapshotMap?.dispose();
+            snapshotLayers.forEach(layer => { if (!originalSources.has(layer.getSource())) layer.getSource()?.dispose(); layer.dispose(); });
+        } finally {
+            outputRequests--;
+            // Preserve the order even when snapshot creation threw before await.
+            void previous.then(releaseTurn);
+        }
     }
+}
+
+function clearOutputPreview(previewKind) {
+    const state = previewStates[previewKind];
+    const { target } = getPreviewElements(previewKind);
+    if (!target) return;
+    getMapPreviewViewer(target).setContent(null);
+    target.replaceChildren();
+    state.releaseCanvas?.();
+    state.releaseCanvas = undefined;
 }
 
 export async function renderMapPreview(reason = 'direct', previewKind = 'export') {
@@ -944,24 +1001,26 @@ export async function renderMapPreview(reason = 'direct', previewKind = 'export'
     const state = previewStates[previewKind];
     const token = ++state.renderToken;
     const viewer = getMapPreviewViewer(target);
-    viewer.setContent(null);
+    clearOutputPreview(previewKind);
     container.classList.remove('ready');
     placeholder.textContent = 'Preparing map preview…';
     placeholder.setAttribute('aria-hidden', 'false');
     if (state.running) { state.pending = true; return; }
     state.running = true;
     try {
-        const canvas = await renderMapToCanvas();
-        if (token !== state.renderToken) { canvas.width = canvas.height = 0; return; }
-        canvas.style.cssText = 'display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain';
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', 'Complete map output with legend, north arrow and footer');
-        target.style.cssText = 'display:flex;align-items:center;justify-content:center;overflow:auto';
-        target.replaceChildren(canvas);
-        viewer.setContent(canvas);
-        container.classList.add('ready');
-        placeholder.setAttribute('aria-hidden', 'true');
-        debugPreview('renderMapPreview:ready-applied', { reason, renderToken: token, previewKind });
+        await withMapOutputCanvas((canvas, retain) => {
+            if (token !== state.renderToken) return;
+            canvas.style.cssText = 'display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain';
+            canvas.setAttribute('role', 'img');
+            canvas.setAttribute('aria-label', 'Complete map output with legend, north arrow and footer');
+            target.style.cssText = 'display:flex;align-items:center;justify-content:center;overflow:auto';
+            target.replaceChildren(canvas);
+            viewer.setContent(canvas);
+            state.releaseCanvas = retain();
+            container.classList.add('ready');
+            placeholder.setAttribute('aria-hidden', 'true');
+            debugPreview('renderMapPreview:ready-applied', { reason, renderToken: token, previewKind });
+        });
     } catch (error) {
         if (token === state.renderToken) {
             const message = error.message || 'Map preview could not be generated.';
@@ -992,7 +1051,7 @@ export async function downloadMap() {
             : conversionFailure && format === 'jpeg'
                 ? 'Could not create the JPEG export.'
                 : 'The export could not be completed.';
-        showToast('Export Failed', error instanceof OutputSizeError || error instanceof RasterRenderError || error instanceof NamriaOutputError
+        showToast('Export Failed', error instanceof OutputSizeError || error instanceof RasterRenderError || error instanceof NamriaOutputError || error instanceof RasterBudgetError
             ? error.message : failureMessage, 'error');
     } finally {
         setExportBusyState(false);
@@ -1101,7 +1160,7 @@ export async function sendMap(event) {
         setShareResult({ success: delivery.success, message: delivery.message });
         return delivery.success;
     } catch (error) {
-        setShareResult({ error: error instanceof OutputSizeError || error instanceof RasterRenderError || error instanceof NamriaOutputError
+        setShareResult({ error: error instanceof OutputSizeError || error instanceof RasterRenderError || error instanceof NamriaOutputError || error instanceof RasterBudgetError
             ? error.message : 'Unable to share the map. Please try again.' });
         return false;
     } finally {

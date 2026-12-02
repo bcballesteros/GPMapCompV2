@@ -12,43 +12,12 @@ import { GeoTiffError } from './geotiff-errors.js';
 import { prs92Utm51n } from './geotiff-crs.js';
 import { getGeoTiffPolicy, validateGeoTiffFile } from './geotiff-policy.js';
 import { openGeoTiffReader } from './geotiff-worker-client.js';
+import { createGeoTiffTileLoader } from './geotiff-tile-cache.js';
+import { planGeoTiffFrames, RasterBudgetError, rasterSurfaceBytesPerPixel, recordGeoTiffReprojection, releaseGeoTiffFrame } from './geotiff-render-budget.js';
 import workerUrl from './geotiff.worker.js?worker&url';
 import { registerRasterLayer, unregisterRasterLayer } from '../map/raster-layer.js';
 
-const work = [];
-const active = new Set();
-
-function drainTiles() {
-    for (let i = 0; i < work.length; ) {
-        const job = work[i];
-        if (active.size >= job.limit || active.has(job.owner)) {
-            i++;
-            continue;
-        }
-        work.splice(i, 1);
-        active.add(job.owner);
-        job.signal.removeEventListener('abort', job.cancel);
-        job.run().then(job.resolve, job.reject).finally(() => {
-            active.delete(job.owner);
-            drainTiles();
-        });
-    }
-}
-
-function scheduleTile(owner, policy, signal, run) {
-    if (signal.aborted) return Promise.reject(signal.reason);
-    if (work.length >= policy.queuedTiles) return Promise.reject(new Error('The GeoTIFF tile queue is full. Zoom in or hide a raster layer.'));
-    return new Promise((resolve, reject) => {
-        const job = { owner, limit: policy.tileLoads, run, signal, resolve, reject, cancel() {
-            const index = work.indexOf(job);
-            if (index >= 0) work.splice(index, 1);
-            reject(signal.reason);
-        } };
-        work.push(job);
-        signal.addEventListener('abort', job.cancel, { once: true });
-        drainTiles();
-    });
-}
+const framePlans = new WeakMap();
 
 function getRasterProjection(code) {
     if (!getProjection(code)) {
@@ -81,26 +50,14 @@ export async function inspectLocalGeoTiff(file, signal, policy = getGeoTiffPolic
             throw new GeoTiffError('crs', 'The PRS92 raster extends outside the Philippines bounds of the supported datum transformation. Check its CRS and extent, or reproject it in a GIS.');
         }
 
-        const controller = new AbortController();
+        const tiles = createGeoTiffTileLoader(reader, policy, metadata.blockWorkBytes);
         let references = 1;
         const dataset = {
             file, metadata, projection, policy,
             assertReadable: reader.assertOpen,
             retain() { references++; },
-            release() {
-                if (--references !== 0) return;
-                controller.abort();
-                reader.close();
-            },
-            loadTile(z, x, y, size, tileSignal) {
-                const signal = AbortSignal.any([tileSignal, controller.signal]);
-                const [width, height] = size;
-                return scheduleTile(reader, policy, signal, async () => {
-                    const data = await reader.read({ z, x, y, width, height });
-                    signal.throwIfAborted();
-                    return data;
-                });
-            }
+            release() { if (--references === 0) tiles.close(); },
+            loadTile: tiles.load
         };
         return dataset;
     } catch (error) {
@@ -154,8 +111,12 @@ class LocalGeoTiffSource extends DataTileSource {
         const seen = this.reprojectedTiles ??= new WeakSet();
         if (!seen.has(tile)) {
             seen.add(tile);
+            const signal = this.tileController.signal;
             tile.addEventListener('change', () => {
                 if (tile.getState() === TileState.ERROR) this.dispatchEvent({ type: 'tileloaderror', tile });
+                if (tile.getState() === TileState.LOADED) {
+                    recordGeoTiffReprojection(tile.getData().byteLength, this.dataset.policy, signal.aborted);
+                }
             });
         }
         return tile;
@@ -177,21 +138,29 @@ class LocalGeoTiffSource extends DataTileSource {
 }
 
 class LocalGeoTiffLayer extends WebGLTile {
-    constructor(dataset, options) {
+    constructor(dataset, options, scope) {
         const source = new LocalGeoTiffSource(dataset);
         super({ ...options, source, cacheSize: dataset.policy.cacheEntries });
         this.dataset = dataset;
+        this.scope = scope;
         registerRasterLayer(this, {
-            clone: options => new LocalGeoTiffLayer(dataset, options),
+            clone: (options, scope) => new LocalGeoTiffLayer(dataset, options, scope),
             extent: dataset.metadata.extent, projection: dataset.projection
         });
         dataset.retain();
         this.on('change:visible', () => {
-            if (!this.getVisible()) {
-                source.cancelTiles();
-                this.clearRenderer();
-            }
+            if (!this.getVisible()) this.releaseFrame();
         });
+        this.on('change:map', () => {
+            if (!this.getMapInternal()) this.releaseFrame();
+        });
+    }
+
+    releaseFrame() {
+        this.frameTiles = null;
+        this.getSource()?.cancelTiles();
+        if (this.hasRenderer()) this.clearRenderer();
+        releaseGeoTiffFrame(this, this.scope);
     }
 
     createRenderer() {
@@ -200,21 +169,36 @@ class LocalGeoTiffLayer extends WebGLTile {
         const expireCache = cache.expireCache.bind(cache);
         cache.expireCache = () => {
             if (cache.canExpireCache() && this.frameTiles) {
-                const { z, range } = this.frameTiles;
+                const { contains } = this.frameTiles;
                 const visibleKeys = [];
                 cache.forEach(({ tile }, key) => {
-                    if (tile.tileCoord[0] === z && range.contains(tile.tileCoord)) visibleKeys.push(key);
+                    if (contains(tile.tileCoord)) visibleKeys.push(key);
                 });
                 // OL 10.8 looks up fallback tiles after the current tiles, making
                 // them newer in the LRU. Protect current tiles through eviction.
                 for (const key of visibleKeys) cache.get(key);
             }
             expireCache();
+            if (!this.frameTiles) return;
+            const { retainedBytes, maxEntryBytes, entryBytes, contains } = this.frameTiles;
+            if (cache.getCount() * maxEntryBytes <= retainedBytes) return;
+            let bytes = 0;
+            const stale = [];
+            cache.forEach(({ tile }, key) => {
+                const size = entryBytes(tile.tileCoord[0]);
+                bytes += size;
+                if (!contains(tile.tileCoord)) stale.push({ key, size });
+            });
+            for (const { key, size } of stale) {
+                if (bytes <= retainedBytes) break;
+                cache.remove(key).dispose();
+                bytes -= size;
+            }
         };
         return renderer;
     }
 
-    render(frameState, target) {
+    estimateFrame(frameState) {
         const source = this.getSource();
         if (source.getState() !== 'ready') return null;
         const { projection, resolution } = frameState.viewState;
@@ -225,24 +209,63 @@ class LocalGeoTiffLayer extends WebGLTile {
         const range = grid.getTileRangeForExtentAndZ(extent, z);
         const tileCount = range.getWidth() * range.getHeight();
         const isNative = equivalent(source.getProjection(), projection);
-        const gridSize = grid.getTileSize(z);
-        const [tileWidth, tileHeight] = isNative ? source.getTileSize(z)
-            : Array.isArray(gridSize) ? gridSize : [gridSize, gridSize];
         const ratio = isNative ? 1 : this.dataset.metadata.reprojectionRatio;
-        const bytes = tileCount * Math.ceil(tileWidth * ratio) * Math.ceil(tileHeight * ratio) * 4;
+        const entryBytes = level => {
+            const size = isNative ? source.getTileSize(level) : grid.getTileSize(level);
+            const [width, height] = Array.isArray(size) ? size : [size, size];
+            // Count the retained RGBA data and its uploaded texture.
+            return Math.ceil(width * ratio) * Math.ceil(height * ratio) * 8;
+        };
+        const frameBytes = tileCount * entryBytes(z);
         const { cacheEntries, frameEntries, frameTextureBytes } = this.dataset.policy;
-        if (tileCount > frameEntries || bytes > frameTextureBytes) {
-            source.dispatchEvent({ type: 'tileloaderror', error: new Error(
-                'This view exceeds the GeoTIFF tile budget. Try a different zoom or use a smaller tiled GeoTIFF with overviews.') });
+        if (tileCount > frameEntries || frameBytes > frameTextureBytes * 2) {
+            return { error: new Error('This view exceeds the GeoTIFF tile budget. Try a different zoom or use a smaller tiled GeoTIFF with overviews.') };
+        }
+        const maxEntryBytes = Math.max(...grid.getResolutions().map((_, level) => entryBytes(level)));
+        const [width, height] = frameState.size.map(size => Math.ceil(size * frameState.pixelRatio));
+        return {
+            maxEntryBytes, entryBytes, frameBytes, tileCount,
+            contains: coord => coord[0] === z && range.contains(coord),
+            retainedBytes: Math.max(frameBytes, cacheEntries * maxEntryBytes),
+            surfaceBytes: width * height * rasterSurfaceBytesPerPixel
+        };
+    }
+
+    render(frameState, target) {
+        let plans = framePlans.get(frameState);
+        if (!plans) {
+            plans = new Map();
+            const demands = new Map();
+            const layers = [];
+            for (const state of frameState.layerStatesArray) {
+                const { layer } = state;
+                if (!(layer instanceof LocalGeoTiffLayer)) continue;
+                layers.push(layer);
+                const plan = state.opacity > 0 && layer.isVisible(frameState) && layer.estimateFrame(frameState);
+                if (plan) plans.set(layer, plan);
+                if (plan && !plan.error) demands.set(layer, plan);
+            }
+            if (!planGeoTiffFrames(layers, demands, this.dataset.policy, this.scope)) {
+                for (const plan of demands.values()) plan.error = new RasterBudgetError();
+            }
+            for (const layer of layers) {
+                if (layer.hasRenderer() && (!plans.has(layer) || plans.get(layer).error)) layer.releaseFrame();
+            }
+            framePlans.set(frameState, plans);
+        }
+        const plan = plans.get(this);
+        if (!plan || plan.error) {
+            if (plan?.error) this.getSource().dispatchEvent({ type: 'tileloaderror', error: plan.error });
             return null;
         }
-        this.frameTiles = { z, range };
-        this.getRenderer().tileRepresentationCache.highWaterMark = Math.max(cacheEntries, tileCount);
+        this.frameTiles = plan;
+        this.getRenderer().tileRepresentationCache.highWaterMark = Math.max(this.dataset.policy.cacheEntries, plan.tileCount);
         return super.render(frameState, target);
     }
 
     disposeInternal() {
         const source = this.getSource();
+        releaseGeoTiffFrame(this, this.scope);
         super.disposeInternal();
         source?.dispose();
         this.dataset.release();

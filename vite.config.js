@@ -25,7 +25,7 @@ export default defineConfig({
     // does not reload the application during upload or preview verification.
     optimizeDeps: { include: [
         'geotiff', 'ol/source/DataTile.js', 'ol/layer/WebGLTile.js', 'ol/tilegrid/TileGrid.js',
-        'ol/proj/proj4.js', 'ol/webgl.js', 'ol/ImageTile.js', 'ol/util.js'
+        'ol/proj/proj4.js', 'ol/reproj/glreproj.js', 'ol/webgl.js', 'ol/ImageTile.js', 'ol/util.js'
     ] },
     plugins: [geoPackageNotices],
     server: {

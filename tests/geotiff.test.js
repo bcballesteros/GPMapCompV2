@@ -6,12 +6,86 @@ import { getGeoTiffPolicy, validateGeoTiffFile } from '../src/services/geotiff-p
 import { openGeoTiff, readGeoTiffTile } from '../src/services/geotiff-reader.js';
 import { readRasterCrs } from '../src/services/geotiff-crs.js';
 import { openGeoTiffReader } from '../src/services/geotiff-worker-client.js';
+import { createGeoTiffTileLoader } from '../src/services/geotiff-tile-cache.js';
+import { beginGeoTiffOutputFrame, planGeoTiffFrames, releaseGeoTiffFrame, reserveGeoTiffCanvases } from '../src/services/geotiff-render-budget.js';
 
 const desktop = getGeoTiffPolicy({ platform: 'Win32', maxTouchPoints: 0 });
 const constrained = getGeoTiffPolicy({ platform: 'Win32', maxTouchPoints: 5 });
 const fixture = name => readFile(new URL(`./fixtures/geotiff/${name}.tif`, import.meta.url));
 const file = (bytes, name = 'raster.tif') => new File([bytes], name);
 const pixel = (data, width, x, y) => [...data.subarray((y * width + x) * 4, (y * width + x + 1) * 4)];
+
+test('GeoTIFF source requests share one worker read and cancel independently', async () => {
+    const reads = [];
+    const reader = {
+        read(request) { return new Promise(resolve => reads.push({ ...request, resolve })); },
+        close() {}
+    };
+    const tiles = createGeoTiffTileLoader(reader, desktop, [8]);
+    try {
+        const first = new AbortController();
+        const queued = new AbortController();
+        const live = tiles.load(0, 0, 0, [1, 1], first.signal);
+        const output = tiles.load(0, 0, 0, [1, 1], new AbortController().signal);
+        const stale = tiles.load(0, 1, 0, [1, 1], queued.signal);
+        first.abort();
+        queued.abort();
+        await assert.rejects(live, { name: 'AbortError' });
+        await assert.rejects(stale, { name: 'AbortError' });
+        const data = new Uint8Array([4, 3, 2, 1]);
+        reads[0].resolve(data);
+        assert.equal(await output, data);
+        assert.equal(await tiles.load(0, 0, 0, [1, 1], new AbortController().signal), data);
+        assert.equal(reads.length, 1);
+    } finally {
+        tiles.close();
+    }
+});
+
+test('GeoTIFF decoded arrays have a shared byte limit and are released with their dataset', async () => {
+    const policy = { ...desktop, sourceCacheBytes: 8 };
+    const create = () => createGeoTiffTileLoader({ async read() { return new Uint8Array(4); }, close() {} }, policy, [8]);
+    const left = create();
+    const right = create();
+    const signal = new AbortController().signal;
+    try {
+        const a = await left.load(0, 0, 0, [1, 1], signal);
+        const b = await right.load(0, 0, 0, [1, 1], signal);
+        assert.notEqual(a, b);
+        assert.equal(await left.load(0, 0, 0, [1, 1], signal), a);
+        await left.load(0, 1, 0, [1, 1], signal);
+        assert.equal(await left.load(0, 0, 0, [1, 1], signal), a);
+        assert.notEqual(await right.load(0, 0, 0, [1, 1], signal), b);
+        left.close();
+        await assert.rejects(left.load(0, 0, 0, [1, 1], signal), { name: 'AbortError' });
+    } finally {
+        left.close();
+        right.close();
+    }
+});
+
+test('GeoTIFF live frames preempt an over-budget output and release reservations', () => {
+    const policy = { ...desktop, projectedBytes: 100, liveProjectedReserve: 25, surfaceBytes: 100 };
+    const live = {}, output = {};
+    const layout = (layer, frameBytes, retainedBytes) =>
+        new Map([[layer, { frameBytes, retainedBytes, surfaceBytes: 20 }]]);
+    const scope = beginGeoTiffOutputFrame(policy);
+    const release = reserveGeoTiffCanvases(50, policy);
+    try {
+        assert.equal(planGeoTiffFrames([live], layout(live, 25, 35), policy), true);
+        const requested = layout(output, 60, 95);
+        assert.equal(planGeoTiffFrames([output], requested, policy, scope), true);
+        assert.equal(requested.get(output).retainedBytes, 60);
+        assert.throws(() => reserveGeoTiffCanvases(11, policy), { name: 'RasterBudgetError' });
+        assert.equal(planGeoTiffFrames([live], layout(live, 45, 45), policy), true);
+        assert.equal(scope.signal.reason.name, 'RasterBudgetError');
+    } finally {
+        scope.close();
+        releaseGeoTiffFrame(live);
+        release();
+    }
+    reserveGeoTiffCanvases(100, policy)();
+});
 
 test('GeoTIFF checks encoded limits before accessing data', async () => {
     assert.equal(desktop.fileMiB, 512);

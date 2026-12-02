@@ -11,8 +11,8 @@ export function unregisterRasterLayer(layer) {
     rasters.delete(layer);
 }
 
-export function cloneRasterLayer(layer, options) {
-    return rasters.get(layer)?.clone(options);
+export function cloneRasterLayer(layer, options, scope) {
+    return rasters.get(layer)?.clone(options, scope);
 }
 
 export function isRasterLayer(layer) {

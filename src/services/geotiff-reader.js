@@ -113,6 +113,7 @@ async function checkBlockTable(image, layout, file, policy) {
     const offsets = await tags.loadValue(tiled ? 'TileOffsets' : 'StripOffsets');
     const sizes = await tags.loadValue(tiled ? 'TileByteCounts' : 'StripByteCounts');
     if (offsets?.length !== count || sizes?.length !== count) throw corrupt('Invalid TIFF block index.');
+    let maxEncoded = 0;
     for (let i = 0; i < count; i++) {
         const offset = offsets[i];
         const size = sizes[i];
@@ -123,7 +124,9 @@ async function checkBlockTable(image, layout, file, policy) {
             (compression === 1 && size !== widthPerBlock * rows * samples)) {
             throw corrupt('A TIFF block has an invalid location or byte size.');
         }
+        maxEncoded = Math.max(maxEncoded, size);
     }
+    return maxEncoded + widthPerBlock * heightPerBlock * samples;
 }
 
 function checkExtent(image, reference) {
@@ -197,11 +200,11 @@ export async function openGeoTiff(file, policy) {
             await readTiff(() => checkExtent(image, extent), 'GeoTIFF overview georeferencing tags could not be read.');
             layout.noData = base.noData;
         }
-        await readTiff(() => checkBlockTable(image, layout, file, policy), 'The TIFF block index could not be read.');
+        const blockWorkBytes = await readTiff(() => checkBlockTable(image, layout, file, policy), 'The TIFF block index could not be read.');
         if (image.fileDirectory.hasTag('GDAL_METADATA')) {
             await readTiff(() => image.getGDALMetadata(0), 'The GDAL metadata could not be read.');
         }
-        levels.push({ image, layout });
+        levels.push({ image, layout, blockWorkBytes });
         offset = image.fileDirectory.nextIFDByteOffset;
     }
     if (!levels.length) throw corrupt('The TIFF contains no raster image directory.');
@@ -222,6 +225,7 @@ export async function openGeoTiff(file, policy) {
     levels.reverse();
     return { metadata: { width, height, samples, projectionCode: crs.code, crsLabel: crs.label, extent, overviewCount: levels.length - 1,
         reprojectionRatio: Math.max(1, ...pixelAspects),
+        blockWorkBytes: levels.map(level => level.blockWorkBytes),
         dimensions: levels.map(({ layout }) => [layout.width, layout.height]),
         tileSizes: levels.map(({ layout }) => layout.tiled ? [layout.widthPerBlock, layout.heightPerBlock]
             : [Math.min(256, layout.width), Math.min(256, layout.height)]) }, levels };

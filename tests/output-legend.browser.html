@@ -326,16 +326,21 @@ window.resolveFixture(async () => {
             const modalId=`${kind}Modal`,target=document.getElementById(kind==='export'?'mapPreviewMap':'sharePreviewMap');
             const previous=target.firstElementChild;
             const ready=new Promise(resolve=>{
-                const observer=new MutationObserver(()=>{if(target.firstElementChild!==previous){observer.disconnect();resolve();}});
+                const observer=new MutationObserver(()=>{
+                    const canvas=target.firstElementChild;
+                    if(canvas && canvas!==previous){observer.disconnect();resolve(canvas);}
+                });
                 observer.observe(target,{childList:true});
             });
-            openModal(modalId,{onOpen:()=>renderMapPreview('reopened',kind)});await ready;
-            check(target.firstElementChild.width===longLayout.width&&target.firstElementChild.height===longLayout.height,'Reopening refreshes complete preview');
+            openModal(modalId,{onOpen:()=>renderMapPreview('reopened',kind)});
+            const canvas=await ready;
+            check(canvas.width===longLayout.width&&canvas.height===longLayout.height,'Reopening refreshes complete preview');
             const closed=new Promise(resolve=>{
                 const listener=event=>{if(event.detail.modalId===modalId&&!event.detail.isOpen){window.removeEventListener('gpmap:modalchange',listener);resolve();}};
                 window.addEventListener('gpmap:modalchange',listener);
             });
             closeModal(modalId);await closed;
+            check(!canvas.isConnected && canvas.width===0 && canvas.height===0,'Closing releases the preview canvas');
         }
         const originalToBlob=HTMLCanvasElement.prototype.toBlob;
         try {

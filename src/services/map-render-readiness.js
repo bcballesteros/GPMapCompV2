@@ -190,6 +190,7 @@ export function observeMapRender(map, {
                 fail('Map rendering was cancelled');
             }
             cleanup();
+            resources.clear();
         }
     };
 }
