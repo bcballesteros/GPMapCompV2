@@ -2,6 +2,7 @@ import { GeoTIFF, getDecoder } from 'geotiff';
 import { GeoTiffError, workerRetry } from './geotiff-errors.js';
 import { validateGeoTiffFile } from './geotiff-policy.js';
 import { readRasterCrs } from './geotiff-crs.js';
+import { canPrepareGeoTiffStrips, planGeoTiffStripPyramid, prepareGeoTiffStripPyramid } from './geotiff-strip-pyramid.js';
 
 const corrupt = (detail, cause) => new GeoTiffError('corrupt', `${detail} Obtain a fresh copy or re-export it from a GIS.`, { cause });
 const integer = value => Number.isSafeInteger(value) && value > 0;
@@ -46,6 +47,13 @@ function localReader(file, policy) {
     };
 }
 
+function checkDimensions(width, height, policy, canPrepare) {
+    if (width > policy.axis || height > policy.axis || width * height > policy.pixels && !canPrepare) {
+        const count = width * height;
+        throw new GeoTiffError('limit', `Raster dimensions are ${width.toLocaleString()} × ${height.toLocaleString()} (${count.toLocaleString()} pixels). This device allows ${policy.axis.toLocaleString()} pixels per axis and ${policy.pixels.toLocaleString()} total pixels. Clip or resample the raster in a GIS to fit these limits, then export as a tiled GeoTIFF or COG with internal overviews.`);
+    }
+}
+
 function checkLayout(image, policy) {
     const directory = image.fileDirectory;
     const tag = name => directory.getValue(name);
@@ -56,10 +64,7 @@ function checkLayout(image, policy) {
     const width = image.getWidth();
     const height = image.getHeight();
     if (!integer(width) || !integer(height)) throw corrupt('The TIFF dimensions are invalid.');
-    if (width > policy.axis || height > policy.axis || width * height > policy.pixels) {
-        const count = width * height;
-        throw new GeoTiffError('limit', `Raster dimensions are ${width.toLocaleString()} × ${height.toLocaleString()} (${count.toLocaleString()} pixels). This device allows ${policy.axis.toLocaleString()} pixels per axis and ${policy.pixels.toLocaleString()} total pixels. Clip or resample the raster in a GIS to fit these limits, then export as a tiled GeoTIFF or COG with internal overviews.`);
-    }
+    checkDimensions(width, height, policy, policy.prepareStrips);
 
     const samples = image.getSamplesPerPixel();
     const bits = tag('BitsPerSample');
@@ -98,7 +103,7 @@ function checkLayout(image, policy) {
         directory.hasTag('TileWidth') || directory.hasTag('TileLength')) {
         throw corrupt('The TIFF strip or tile layout is inconsistent.');
     }
-    return { width, height, samples, color, alphaMode, noData, compression, tiled, subfile, widthPerBlock, heightPerBlock };
+    return { width, height, samples, color, alphaMode, noData, compression, predictor, tiled, subfile, widthPerBlock, heightPerBlock };
 }
 
 async function checkBlockTable(image, layout, file, policy) {
@@ -126,7 +131,7 @@ async function checkBlockTable(image, layout, file, policy) {
         }
         maxEncoded = Math.max(maxEncoded, size);
     }
-    return maxEncoded + widthPerBlock * heightPerBlock * samples;
+    return maxEncoded;
 }
 
 function checkExtent(image, reference) {
@@ -183,6 +188,7 @@ export async function openGeoTiff(file, policy) {
         const image = await readTiff(() => tiff.getImage(levels.length), 'A TIFF image directory could not be read.');
         const layout = await readTiff(() => checkLayout(image, policy), 'TIFF image tags could not be read.');
         const base = levels[0]?.layout;
+        checkDimensions(layout.width, layout.height, policy, !base && canPrepareGeoTiffStrips(layout, file, policy));
         const previous = levels.at(-1)?.layout;
         if (!base) {
             if (layout.subfile) throw new GeoTiffError('format', 'Export the full-resolution image in the first TIFF directory.');
@@ -200,11 +206,12 @@ export async function openGeoTiff(file, policy) {
             await readTiff(() => checkExtent(image, extent), 'GeoTIFF overview georeferencing tags could not be read.');
             layout.noData = base.noData;
         }
-        const blockWorkBytes = await readTiff(() => checkBlockTable(image, layout, file, policy), 'The TIFF block index could not be read.');
+        const maxEncoded = await readTiff(() => checkBlockTable(image, layout, file, policy), 'The TIFF block index could not be read.');
+        const blockWorkBytes = maxEncoded + layout.widthPerBlock * layout.heightPerBlock * layout.samples;
         if (image.fileDirectory.hasTag('GDAL_METADATA')) {
             await readTiff(() => image.getGDALMetadata(0), 'The GDAL metadata could not be read.');
         }
-        levels.push({ image, layout, blockWorkBytes });
+        levels.push({ image, layout, maxEncoded, blockWorkBytes });
         offset = image.fileDirectory.nextIFDByteOffset;
     }
     if (!levels.length) throw corrupt('The TIFF contains no raster image directory.');
@@ -212,23 +219,30 @@ export async function openGeoTiff(file, policy) {
     const { width, height, samples } = levels[0].layout;
     const coarsest = levels.at(-1).layout;
     const pixels = width * height;
-    if ((pixels > policy.noOverviewPixels || pixels * samples > policy.noOverviewBytes) &&
-        (levels.length === 1 || Math.max(coarsest.width, coarsest.height) > policy.overviewAxis)) {
+    const needsOverviews = (pixels > policy.noOverviewPixels || pixels * samples > policy.noOverviewBytes) &&
+        (levels.length === 1 || Math.max(coarsest.width, coarsest.height) > policy.overviewAxis);
+    const plan = needsOverviews ? planGeoTiffStripPyramid(levels, crs, file, policy) : null;
+    checkDimensions(width, height, policy, Boolean(plan));
+    if (needsOverviews && !plan) {
         throw new GeoTiffError('limit', `Export as a tiled GeoTIFF or COG. Build internal tiled overviews down to ${policy.overviewAxis} pixels or less on the longest side, or clip or resample the raster in a GIS.`);
     }
     reader.metadata = false;
     const [west, south, east, north] = extent;
-    const pixelAspects = levels.map(({ layout }) => ((east - west) / layout.width) / ((north - south) / layout.height));
+    const displayLevels = (plan ?? levels).slice().reverse();
+    const pixelAspects = displayLevels.map(({ layout }) => ((east - west) / layout.width) / ((north - south) / layout.height));
     if (pixelAspects.some(ratio => !(ratio >= 1 / policy.maxPixelAspect && ratio <= policy.maxPixelAspect))) {
         throw new GeoTiffError('limit', 'Pixel width and height differ too much for safe reprojection. Resample to square pixels.');
     }
-    levels.reverse();
+    const prepare = plan && (progress => readTiff(
+        () => prepareGeoTiffStripPyramid(levels[0], plan, unassociate, progress).then(prepared => prepared.reverse()),
+        'A compressed TIFF strip could not be decoded.'));
     return { metadata: { width, height, samples, projectionCode: crs.code, crsLabel: crs.label, extent, overviewCount: levels.length - 1,
+        preparedOverviewCount: plan ? plan.length - 1 : 0,
         reprojectionRatio: Math.max(1, ...pixelAspects),
-        blockWorkBytes: levels.map(level => level.blockWorkBytes),
-        dimensions: levels.map(({ layout }) => [layout.width, layout.height]),
-        tileSizes: levels.map(({ layout }) => layout.tiled ? [layout.widthPerBlock, layout.heightPerBlock]
-            : [Math.min(256, layout.width), Math.min(256, layout.height)]) }, levels };
+        blockWorkBytes: displayLevels.map(level => level.blockWorkBytes),
+        dimensions: displayLevels.map(({ layout }) => [layout.width, layout.height]),
+        tileSizes: displayLevels.map(({ layout }) => layout.tiled ? [layout.widthPerBlock, layout.heightPerBlock]
+            : [Math.min(256, layout.width), Math.min(256, layout.height)]) }, levels: plan ? null : displayLevels, prepare };
 }
 
 const unassociate = (channel, alpha) => Math.min(255, Math.round(channel * 255 / alpha));

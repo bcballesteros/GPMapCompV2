@@ -20,6 +20,14 @@ Use the Layers panel to set visibility or opacity, rename, zoom, and remove the 
 
 Use 256 or 512 pixel tiles when preparing imagery. For a raster larger than the no-overview limit, build a tiled internal pyramid whose coarsest level is at most 1,024 pixels on the longest side. Keep the same coverage and sample layout at every level.
 
+### Direct preparation for large PRS92 strip TIFFs
+
+On a recognized non-touch desktop where the browser reports at least 8 GiB through `deviceMemory` and provides compression streams, the picker can prepare a narrowly scoped strip TIFF such as the original 13,600 × 20,200 ELUM. Use **Upload** to start preparation. The picker shows progress. Clear the selected file or close the modal to cancel. The layer appears after preparation completes and fits to the original extent.
+
+This profile accepts one north-up, classic PRS92 / UTM Zone 51N image with unsigned interleaved 8-bit RGBA, associated alpha, standard LZW without a predictor, and no separate NoData value. It allows up to 32 MiB encoded, 16,384 pixels wide, 24,576 pixels high and 280 million base pixels. It allows up to 4,096 strips with at most eight rows, 64 KiB encoded and 512 KiB decoded per strip. The regular desktop and constrained-device limits still apply to other profiles, including tiled TIFFs and COGs.
+
+The worker reads each strip once into a fixed-size buffer. It creates losslessly compressed 256-pixel tiles at native resolution and nearest-neighbor overviews down to 1,024 pixels or less. It preserves the original CRS and extent, uses the same associated-alpha conversion as normal TIFF rendering, and leaves the source file unchanged. Preparation allows up to 64 MiB for compressed tiles and about 32 MiB for working tile bands, plus individual strip and compression buffers. It can run for up to 60 seconds. The page allows one prepared dataset at a time, including while a hidden layer or Export or Share still owns it. Temporary tiles stay in the worker's memory and are released when preparation is canceled or the last owner releases the dataset. Exceeding a limit stops the import with guidance to use a tiled pyramid or a clipped file.
+
 BigTIFF, JPEG-in-TIFF, other codecs, internal mask IFDs, separate sample planes, pixel-is-point data, rotated or skewed affine transforms, sidecars, SubIFDs, multiple pages, sparse blocks, remote COG URLs, and arbitrary or unknown CRSs are unsupported. Re-export imagery with a supported CRS and profile in a GIS if the picker rejects it. Elevation and multispectral display are outside this profile.
 
 ## Provisional device limits
@@ -43,7 +51,7 @@ These limits are admission and scheduling safeguards. A highly compressed file c
 
 ## If validation fails
 
-- For a base pixel or axis limit, clip the area or resample to a coarser resolution first. The base-image limits apply to tiled TIFFs and COGs with overviews. The 13,600 × 20,200 ELUM raster and its full-resolution COG each have 274,720,000 pixels, above the 256,000,000 desktop cap.
+- For a base pixel or axis limit, clip the area or resample to a coarser resolution first. The base-image limits apply to tiled TIFFs and COGs with overviews. The full-resolution ELUM COG has 274,720,000 pixels, above the 256,000,000 desktop cap for tiled imagery.
 - For a missing or insufficient overview, make a tiled GeoTIFF or COG and build internal overviews down to 1,024 pixels or less on the longest side. Use the application's base-image limits to decide whether to clip or resample first.
 - For a CRS or format message, check the embedded CRS and TIFF profile in a GIS. If reprojecting PRS92 to WGS 84, use a verified datum transformation. For damaged or incomplete data, obtain a fresh copy or re-export it.
 - If the browser cannot read the file, copy or download it to a local folder and reselect it. For a read timeout, try a local copy or smaller tiled raster with internal overviews.

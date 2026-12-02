@@ -3,10 +3,11 @@ import { GeoTiffError } from './geotiff-errors.js';
 
 const MIB = 1024 * 1024;
 
-export function getGeoTiffPolicy(device) {
+export function getGeoTiffPolicy(device = globalThis.navigator) {
     const desktop = isNonTouchDesktop(device);
     return {
         fileMiB: desktop ? 512 : 128,
+        prepareStrips: desktop && device?.deviceMemory >= 8,
         axis: desktop ? 32768 : 16384,
         pixels: desktop ? 256000000 : 64000000,
         noOverviewPixels: desktop ? 32000000 : 16000000,

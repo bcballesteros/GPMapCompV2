@@ -168,8 +168,10 @@ async function handleGeoTiffSelect(event) {
         });
         dataset = await inspectLocalGeoTiff(file, selection.controller.signal, policy);
         if (rasterSelection !== selection) return;
-        const { width, height, crsLabel, overviewCount } = dataset.metadata;
-        rasterFeedback(`${width.toLocaleString()} × ${height.toLocaleString()} pixels · ${crsLabel}${overviewCount ? ` · ${overviewCount} internal ${overviewCount === 1 ? 'overview' : 'overviews'}` : ''}. Ready to upload.`, 'success');
+        const { width, height, crsLabel, overviewCount, preparedOverviewCount } = dataset.metadata;
+        const overviews = overviewCount ? ` · ${overviewCount} internal ${overviewCount === 1 ? 'overview' : 'overviews'}` : '';
+        const uploadMessage = preparedOverviewCount ? 'Upload prepares temporary tiles and keeps the original resolution.' : 'Ready to upload.';
+        rasterFeedback(`${width.toLocaleString()} × ${height.toLocaleString()} pixels · ${crsLabel}${overviews}. ${uploadMessage}`, 'success');
         applyDefaultLayerName(file);
         selection.dataset = dataset;
         dataset = null;
@@ -202,8 +204,14 @@ async function submitGeoTiff(selection, layerName) {
     try {
         const { createRasterLayer } = await import('../services/geotiff-service.js');
         selection.controller.signal.throwIfAborted();
-        if (rasterSelection !== selection || !document.getElementById('uploadModal').classList.contains('visible')) return;
         layer = createRasterLayer(dataset);
+        if (dataset.metadata.preparedOverviewCount) {
+            const progress = percent => rasterFeedback(`Preparing full-resolution GeoTIFF tiles… ${percent}%`);
+            progress(0);
+            await dataset.prepare(selection.controller.signal, progress);
+        }
+        selection.controller.signal.throwIfAborted();
+        if (rasterSelection !== selection || !document.getElementById('uploadModal').classList.contains('visible')) return;
         const record = addRasterLayer(layerName, layer, dataset);
         layer.getSource().on('tileloaderror', event => {
             const error = event.error || event.tile?.getError?.();

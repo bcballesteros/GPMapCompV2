@@ -18,6 +18,7 @@ import workerUrl from './geotiff.worker.js?worker&url';
 import { registerRasterLayer, unregisterRasterLayer } from '../map/raster-layer.js';
 
 const framePlans = new WeakMap();
+let preparedRasterInUse = false;
 
 function getRasterProjection(code) {
     if (!getProjection(code)) {
@@ -52,11 +53,31 @@ export async function inspectLocalGeoTiff(file, signal, policy = getGeoTiffPolic
 
         const tiles = createGeoTiffTileLoader(reader, policy, metadata.blockWorkBytes);
         let references = 1;
+        let ownsPreparedRaster = false;
         const dataset = {
             file, metadata, projection, policy,
             assertReadable: reader.assertOpen,
+            async prepare(signal, onProgress) {
+                if (!metadata.preparedOverviewCount) return;
+                signal.throwIfAborted();
+                if (preparedRasterInUse) throw new GeoTiffError('limit',
+                    'Only one GeoTIFF that needs temporary tiles can be open. Remove the prepared raster and close any output using it, then try again.');
+                preparedRasterInUse = ownsPreparedRaster = true;
+                const cancel = () => reader.close(signal.reason);
+                signal.addEventListener('abort', cancel, { once: true });
+                try {
+                    await reader.read({ prepare: true }, onProgress);
+                    signal.throwIfAborted();
+                } finally {
+                    signal.removeEventListener('abort', cancel);
+                }
+            },
             retain() { references++; },
-            release() { if (--references === 0) tiles.close(); },
+            release() {
+                if (--references !== 0) return;
+                tiles.close();
+                if (ownsPreparedRaster) preparedRasterInUse = false;
+            },
             loadTile: tiles.load
         };
         return dataset;

@@ -4,6 +4,7 @@ import test from 'node:test';
 import { writeArrayBuffer } from 'geotiff';
 import { getGeoTiffPolicy, validateGeoTiffFile } from '../src/services/geotiff-policy.js';
 import { openGeoTiff, readGeoTiffTile } from '../src/services/geotiff-reader.js';
+import { planGeoTiffStripPyramid, prepareGeoTiffStripPyramid, readPreparedGeoTiffTile } from '../src/services/geotiff-strip-pyramid.js';
 import { readRasterCrs } from '../src/services/geotiff-crs.js';
 import { openGeoTiffReader } from '../src/services/geotiff-worker-client.js';
 import { createGeoTiffTileLoader } from '../src/services/geotiff-tile-cache.js';
@@ -250,7 +251,21 @@ test('reader timeout, failure and cancellation settle requests and terminate the
     structured.reader.close();
     assert.ok(structured.worker.terminated);
     t.mock.timers.tick(15000);
-    assert.deepEqual(diagnostics.mock.calls.map(call => call.arguments[1].phase), ['startup', 'metadata', 'metadata']);
+
+    const preparing = openGeoTiffReader('/worker.js');
+    const worker = workers.at(-1);
+    worker.reply({ type: 'ready' });
+    const progress = [];
+    const pending = preparing.read({ prepare: true }, percent => progress.push(percent));
+    worker.reply({ id: 0, progress: 95 });
+    worker.reply({ id: 1, progress: 5 });
+    t.mock.timers.tick(15000);
+    assert.equal(worker.terminated, undefined);
+    assert.deepEqual(progress, [5]);
+    t.mock.timers.tick(45000);
+    await assert.rejects(pending, { code: 'timeout', message: /within 60 seconds/ });
+    assert.ok(worker.terminated);
+    assert.deepEqual(diagnostics.mock.calls.map(call => call.arguments[1].phase), ['startup', 'metadata', 'metadata', 'preparation']);
 });
 
 test('Deflate COG reads only the requested overview tile and preserves straight alpha', async () => {
@@ -278,4 +293,54 @@ test('associated alpha converts only the output tile and tests NoData on the sto
     const { levels } = await openGeoTiff(file(tiff), desktop);
     const rgba = await readGeoTiffTile(levels[0], 0, 0, 5, 1);
     assert.deepEqual([...rgba], [192, 64, 32, 255, 191, 64, 32, 128, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 24, 128]);
+});
+
+test('prepared strips preserve native RGBA and use aligned nearest-neighbor overviews', async () => {
+    const layout = {
+        width: 3, height: 3, widthPerBlock: 3, heightPerBlock: 1, samples: 4,
+        alphaMode: 1, compression: 5, predictor: 1, noData: null, tiled: false
+    };
+    const packCodes = codes => {
+        const bits = codes.map(code => code.toString(2).padStart(9, '0')).join('');
+        return Uint8Array.from(bits.match(/.{1,8}/g), chunk => parseInt(chunk.padEnd(8, '0'), 2)).buffer;
+    };
+    const rows = [
+        [100, 50, 25, 255, 96, 32, 16, 128, 10, 15, 20, 0],
+        [32, 48, 64, 255, 255, 224, 192, 255, 4, 8, 12, 255],
+        [16, 24, 48, 255, 24, 48, 96, 255, 255, 224, 0, 255]
+    ];
+    const base = {
+        layout, maxEncoded: 16,
+        image: {
+            async getTileOrStrip(_x, y, _sample, { decode }) {
+                decode(packCodes([256, ...rows[y], 257]));
+            }
+        }
+    };
+    const crs = { code: 'PRS92:UTM51N' };
+    const qualified = getGeoTiffPolicy({ platform: 'Win32', maxTouchPoints: 0, deviceMemory: 8 });
+    const input = { size: 1000 };
+    for (const policy of [desktop, getGeoTiffPolicy({ platform: 'Win32', maxTouchPoints: 5, deviceMemory: 8 })]) {
+        assert.equal(planGeoTiffStripPyramid([base], crs, input, policy), null);
+    }
+    assert.equal(planGeoTiffStripPyramid([base], { code: 'EPSG:32651' }, input, qualified), null);
+    assert.equal(planGeoTiffStripPyramid([{ ...base, maxEncoded: 65537 }], crs, input, qualified), null);
+    const plan = planGeoTiffStripPyramid([base], crs, input, { ...qualified, overviewAxis: 2 });
+    const progress = [];
+    const prepare = () => prepareGeoTiffStripPyramid(base, plan, (channel, alpha) => Math.round(channel * 255 / alpha),
+        percent => progress.push(percent));
+    const [native, overview] = await prepare();
+    const source = await readPreparedGeoTiffTile(native, 0, 0);
+    assert.deepEqual(pixel(source, 256, 1, 0), [191, 64, 32, 128]);
+    assert.deepEqual(pixel(source, 256, 2, 0), [0, 0, 0, 0]);
+    assert.deepEqual(pixel(source, 256, 0, 2), rows[2].slice(0, 4));
+    const reduced = await readPreparedGeoTiffTile(overview, 0, 0);
+    assert.deepEqual(pixel(reduced, 256, 1, 1), rows[2].slice(8, 12));
+    assert.deepEqual(pixel(reduced, 256, 2, 1), [0, 0, 0, 0]);
+    assert.equal(progress.at(-1), 100);
+
+    for (const codes of [[256, 0, 260, 257], [256, ...rows[0], 0, 257], [256, ...rows[0]]]) {
+        base.image.getTileOrStrip = async (_x, _y, _sample, { decode }) => decode(packCodes(codes));
+        await assert.rejects(prepare(), { code: 'corrupt', message: /invalid/ });
+    }
 });

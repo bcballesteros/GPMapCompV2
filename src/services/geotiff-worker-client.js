@@ -52,8 +52,11 @@ export function openGeoTiffReader(url) {
     }
 
     function dispatch(options) {
+        const detail = options.prepare
+            ? 'Preparation did not finish within 60 seconds. Try a tiled GeoTIFF with internal overviews or clip the raster.'
+            : 'No read completed within 15 seconds. Try a local copy or a smaller tiled GeoTIFF with internal overviews.';
         request.timer = setTimeout(() => fail(new GeoTiffError('timeout',
-            'No read completed within 15 seconds. Try a local copy or a smaller tiled GeoTIFF with internal overviews.'), phase()), deadlineMs);
+            detail), phase()), options.prepare ? 60000 : deadlineMs);
         try {
             worker.postMessage({ id: request.id, ...options });
         } catch (cause) {
@@ -78,6 +81,8 @@ export function openGeoTiffReader(url) {
             const error = new GeoTiffError(data.error.code, data.error.detail);
             if (fatalCodes.has(error.code)) fail(error, phase(), data.diagnostic);
             else finish(error);
+        } else if (typeof data.progress === 'number') {
+            request.onProgress?.(data.progress);
         } else {
             finish(null, data.value);
         }
@@ -98,11 +103,12 @@ export function openGeoTiffReader(url) {
         assertOpen() {
             if (closed) throw closed;
         },
-        read(options) {
+        read(options, onProgress) {
             if (closed) return Promise.reject(closed);
             if (request) return Promise.reject(new Error('A GeoTIFF read is already pending.'));
             return new Promise((resolve, reject) => {
-                request = { id: ++nextId, phase: options.file ? 'metadata' : 'tile', options, resolve, reject };
+                request = { id: ++nextId, phase: options.file ? 'metadata' : options.prepare ? 'preparation' : 'tile',
+                    options, onProgress, resolve, reject };
                 if (ready) dispatch(options);
             });
         }
