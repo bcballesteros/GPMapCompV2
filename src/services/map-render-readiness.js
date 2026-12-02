@@ -1,9 +1,13 @@
 import { unByKey } from 'ol/Observable.js';
+import ImageTile from 'ol/ImageTile.js';
 import TileState from 'ol/TileState.js';
+import { equivalent } from 'ol/proj.js';
+import { getUid } from 'ol/util.js';
+import { GeoTiffError } from './geotiff-errors.js';
 
 export class MapRenderError extends Error {
-    constructor(message) {
-        super(message);
+    constructor(message, options) {
+        super(message, options);
         this.name = 'MapRenderError';
     }
 }
@@ -15,12 +19,14 @@ export function observeMapRender(map, {
     sources,
     rejectLoadErrors = false,
     timeoutMs = 45000,
+    getTileError = () => undefined,
     debug = () => {}
 }) {
     const uniqueSources = [...new Set(sources)];
     const resources = new Map();
     const keys = [];
     const counts = { tileLoadStarts: 0, successfulTileLoads: 0, tileErrors: 0 };
+    let frame;
     let revision = 0;
     let candidateRevision = null;
     let confirmationRendered = false;
@@ -38,12 +44,22 @@ export function observeMapRender(map, {
     // from becoming an unhandled rejection while retaining the rejected promise.
     ready.catch(() => {});
 
+    const isRequired = (source, resource) => {
+        // A native image tile maps directly to a renderer request. Keep
+        // observing source tiles used indirectly by raster reprojection.
+        if (!frame || !(resource instanceof ImageTile)) return true;
+        const projection = source.getProjection();
+        if (projection && !equivalent(projection, frame.viewState.projection)) return true;
+        return !!frame.wantedTiles[getUid(source)]?.[resource.getKey()];
+    };
+
     const snapshot = () => {
         let unresolved = 0;
         let failed = 0;
         let loaded = 0;
-        for (const states of resources.values()) {
+        for (const [source, states] of resources) {
             for (const [resource, observedState] of states) {
+                if (!isRequired(source, resource)) continue;
                 const state = resource.getState?.() ?? observedState;
                 if (state === TileState.ERROR) {
                     failed += 1;
@@ -67,14 +83,15 @@ export function observeMapRender(map, {
         }
     };
 
-    const fail = (message) => {
+    const fail = (error) => {
         if (settled) {
             return;
         }
         settled = true;
-        debug('map-readiness:failed', { ...snapshot(), message });
+        const renderError = error instanceof MapRenderError ? error : new MapRenderError(error);
+        debug('map-readiness:failed', { ...snapshot(), message: renderError.message });
         cleanup();
-        rejectReady(new MapRenderError(message));
+        rejectReady(renderError);
     };
 
     const recordLoad = (source, eventName, event) => {
@@ -84,9 +101,6 @@ export function observeMapRender(map, {
         if (resource) {
             resources.get(source).set(resource, state);
         }
-        revision += 1;
-        candidateRevision = null;
-        confirmationRendered = false;
         if (eventName.startsWith('tile')) {
             if (state === TileState.LOADING) counts.tileLoadStarts += 1;
             if (state === TileState.LOADED && (resource?.getState?.() ?? state) === TileState.LOADED) {
@@ -97,8 +111,14 @@ export function observeMapRender(map, {
         debug(`source-load:${eventName}`, {
             ...snapshot(), sourceType: source.constructor.name, sourceState: source.getState()
         });
+        if (!isRequired(source, resource)) return;
+        revision += 1;
+        candidateRevision = null;
+        confirmationRendered = false;
         if (rejectLoadErrors && state === TileState.ERROR) {
-            fail('A visible map tile or image failed to load');
+            const tileError = event.tile?.getError?.();
+            fail(getTileError(resource) ?? (event.error?.message ||
+                (tileError instanceof GeoTiffError ? tileError.message : 'A visible map tile or image failed to load')));
         }
         // Never resolve on loadend: the successful tile still needs to be drawn.
     };
@@ -113,6 +133,7 @@ export function observeMapRender(map, {
         }
     });
 
+    keys.push(map.on('postrender', event => { frame = event.frameState; }));
     keys.push(map.on('rendercomplete', () => {
         if (settled) {
             return;
@@ -120,6 +141,16 @@ export function observeMapRender(map, {
         const status = snapshot();
         debug('map-rendercomplete', status);
         if (rejectLoadErrors && (status.failed || uniqueSources.some((source) => source.getState() === 'error'))) {
+            for (const [source, states] of resources) {
+                for (const [resource, observedState] of states) {
+                    if ((resource.getState?.() ?? observedState) !== TileState.ERROR || !isRequired(source, resource)) continue;
+                    const error = getTileError(resource);
+                    if (error) {
+                        fail(error);
+                        return;
+                    }
+                }
+            }
             fail('A visible map source failed to load');
             return;
         }

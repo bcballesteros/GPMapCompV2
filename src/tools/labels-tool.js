@@ -23,7 +23,7 @@ export function toggleSelectedLayerLabels() {
     }
 
     const record = getLayerRecord(layerName);
-    if (!record || record.isWMS) {
+    if (!record || record.isWMS || record.isRaster) {
         showToast('Labels Unavailable', 'Labels are only available for uploaded vector layers.', 'warning', 2200);
         return;
     }
@@ -40,7 +40,7 @@ export function toggleSelectedLayerLabels() {
 
 export function syncLabelsToggle() {
     const uploadedLayers = Object.entries(getState().uploadedLayers)
-        .filter(([layerName, record]) => layerName !== ANNOTATION_LAYER_ID && record && !record.isWMS);
+        .filter(([layerName, record]) => layerName !== ANNOTATION_LAYER_ID && record && !record.isWMS && !record.isRaster);
 
     const allLayersToggle = document.getElementById('labelsToggle');
     if (allLayersToggle) {
@@ -51,7 +51,7 @@ export function syncLabelsToggle() {
     if (selectedLayerToggle) {
         const layerName = getLabelTargetLayerName();
         const record = layerName ? getLayerRecord(layerName) : null;
-        const isEligibleLayer = Boolean(record && !record.isWMS && record.labelField);
+        const isEligibleLayer = Boolean(record && !record.isWMS && !record.isRaster && record.labelField);
         selectedLayerToggle.checked = Boolean(isEligibleLayer && record.labelsVisible);
         selectedLayerToggle.disabled = !isEligibleLayer;
     }
@@ -72,7 +72,7 @@ export function applyLabelsVisibility(isVisible) {
         }
 
         const record = uploadedLayers[layerName];
-        if (!record || record.isWMS) {
+        if (!record || record.isWMS || record.isRaster) {
             return;
         }
 

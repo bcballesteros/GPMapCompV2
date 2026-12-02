@@ -2,10 +2,10 @@ import { bindPolygonControls, polygonModeMarkup, polygonLegendMarkup } from './p
 import { bindVectorSldControls, vectorSldMarkup } from './vector-sld-controls.js';
 import { ensurePolygonSymbology, setPolygonCategoryColor } from '../map/polygon-symbology.js';
 import { DEFAULT_LINE_STROKE_WIDTH, DEFAULT_POLYGON_STROKE_WIDTH, DEFAULT_POINT_SIZE } from '../config/constants.js';
-import { canZoomToLayer, fitLayerToView, removeManagedLayer, updateManagedLayerStyle } from '../map/layer-manager.js';
+import { canShowRasterLayer, canZoomToLayer, fitLayerToView, removeManagedLayer, updateManagedLayerStyle } from '../map/layer-manager.js';
+import { getGeoTiffPolicy, rasterVisibilityLimitMessage } from '../services/geotiff-policy.js';
 import { notifySmartHelp } from './smart-help.js';
 import { getMap, getLayerRecord, getUploadedLayers, renameLayerRecord, setCurrentLayerName } from '../state/store.js';
-import { syncLabelsToggle } from '../tools/labels-tool.js';
 import { commitLayerOpacity as commitLayerOpacityValue, updateLayerOpacity as updateLayerOpacityValue } from '../tools/transparency-tool.js';
 import { bindVectorColorPickers, colorSwatchMarkup } from './vector-color-picker.js';
 import { showToast } from './toast.js';
@@ -403,6 +403,7 @@ function applyLayerRename(layerItem, previousName, nextName) {
     if (typeof record.displayName === 'string' || record.isWMS) {
         record.displayName = nextName;
     }
+    if (record.isRaster) record.layer.set('name', nextName);
 
     const safeName = escapeHtml(nextName);
     layerItem.setAttribute('data-layer-name', safeName);
@@ -800,7 +801,7 @@ export function addLayerItem(name, color, featureCount, options = {}) {
     const record = getLayerRecord(name);
     const existing = Array.from(layerList.querySelectorAll('.layer-item'))
         .find(item => record && cardRecords.get(item) === record);
-    if (existing) return;
+    if (existing) return existing;
     if (layerList.querySelector('.empty-state')) {
         layerList.innerHTML = '';
     }
@@ -844,7 +845,8 @@ export function addLayerItem(name, color, featureCount, options = {}) {
     const polygonFillColor = record?.polygonFillColor || color;
     const polygonStrokeColor = record?.polygonStrokeColor || color;
     const polygonStrokeWidthValue = Math.round(record?.polygonStrokeWidth ?? DEFAULT_POLYGON_STROKE_WIDTH);
-    const statsText = layerSubtitle(sourceType, featureCount);
+    const statsText = record?.isRaster ? `GeoTIFF · ${record.sourceCrs}` : layerSubtitle(sourceType, featureCount);
+    const statsTitle = record?.isRaster ? `${statsText} · ${record.sourceFileName}` : statsText;
 
     // Build controls strictly by geometry type. WMS only gets opacity.
     let colorControl = '';
@@ -854,8 +856,8 @@ export function addLayerItem(name, color, featureCount, options = {}) {
     let pointStrokeControls = '';
     let opacityLabel = 'Opacity';
 
-    if (isWms) {
-        // WMS layers: only opacity control (already handled below)
+    if (isWms || record?.isRaster) {
+        // Raster and WMS layers use the shared opacity control below.
     } else if (isPointLayer) {
         colorControl = `
             <div class="control-row">
@@ -1044,7 +1046,7 @@ export function addLayerItem(name, color, featureCount, options = {}) {
         zoomDisabledReason
     })}
                     </div>
-                    <div class="layer-metadata"><div class="layer-stats" title="${escapeHtml(statsText)}">${statsText}</div>
+                    <div class="layer-metadata"><div class="layer-stats" title="${escapeHtml(statsTitle)}">${escapeHtml(statsText)}</div>
                     ${sourceType === 'Annotation' || sourceType === 'Other' ? '' : `<span class="layer-drag-handle" draggable="true" aria-hidden="true" title="Drag to reorder"><span aria-hidden="true">⠿</span></span>`}</div>
                 </div>
             </div>
@@ -1153,7 +1155,12 @@ export function addLayerItem(name, color, featureCount, options = {}) {
     checkbox.addEventListener('click', (event) => event.stopPropagation());
     checkbox.addEventListener('change', (event) => {
         event.stopPropagation();
-        const record = getLayerRecord(name);
+        const record = cardRecords.get(newItem);
+        if (record?.isRaster && event.target.checked && !canShowRasterLayer()) {
+            event.target.checked = false;
+            showToast('GeoTIFF Visibility Limit', rasterVisibilityLimitMessage(getGeoTiffPolicy()), 'warning');
+            return;
+        }
         if (record?.layer) {
             record.layer.setVisible(event.target.checked);
         }
@@ -1370,6 +1377,7 @@ export function addLayerItem(name, color, featureCount, options = {}) {
         markerStrokeWidthSlider.addEventListener('change', () => updateMarkerStrokeWidth(markerStrokeWidthSlider));
     }
     syncMarkerTypeWidgets(record, newItem);
+    return newItem;
 }
 
 export function selectLayer(element) {
@@ -1842,6 +1850,6 @@ export function removeLayerItem(layerName) {
         setCurrentLayerName(null);
     }
 
-    syncLabelsToggle();
+    syncLabelAttributeControl();
 }
 

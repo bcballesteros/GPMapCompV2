@@ -20,6 +20,13 @@ const geoPackageNotices = {
 
 export default defineConfig({
     base: '/GPMapCompV2/',
+    worker: { format: 'es' },
+    // Prebundle lazy raster and output entry points so dev dependency discovery
+    // does not reload the application during upload or preview verification.
+    optimizeDeps: { include: [
+        'geotiff', 'ol/source/DataTile.js', 'ol/layer/WebGLTile.js', 'ol/tilegrid/TileGrid.js',
+        'ol/proj/proj4.js', 'ol/webgl.js', 'ol/ImageTile.js', 'ol/util.js'
+    ] },
     plugins: [geoPackageNotices],
     server: {
         open: false,

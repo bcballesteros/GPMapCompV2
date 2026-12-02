@@ -1,4 +1,4 @@
-import { prepareGpLayerDialog, resetWmsLayerFormSession, submitUpload } from '../tools/upload-tool.js';
+import { clearGeoTiffSelection, prepareGpLayerDialog, resetWmsLayerFormSession, submitUpload, syncGeoTiffUploadAction, updateDataSection } from '../tools/upload-tool.js';
 import { closeModal, isModalOpen, openModal } from './modal.js';
 import { notifySmartHelp } from './smart-help.js';
 
@@ -26,6 +26,7 @@ function syncAddDataFooter(activeTab) {
     if (!uploadIsBusy) {
         primaryAction.removeAttribute('aria-busy');
     }
+    if (isUpload && document.getElementById('dataTypeSelect').value === 'geotiff') syncGeoTiffUploadAction();
 }
 
 function activateTab(name, { focus = false } = {}) {
@@ -40,6 +41,7 @@ function activateTab(name, { focus = false } = {}) {
         if (panel) panel.hidden = !isActive;
     });
 
+    if (nextTab !== 'upload') clearGeoTiffSelection();
     syncAddDataFooter(nextTab);
     notifySmartHelp('uploadTab');
 
@@ -53,6 +55,10 @@ function activateTab(name, { focus = false } = {}) {
 
 export function openAddGeospatialData(tab = 'upload') {
     const nextTab = TAB_NAMES.includes(tab) ? tab : 'upload';
+    if (tab === 'geotiff') {
+        document.getElementById('dataTypeSelect').value = 'geotiff';
+        updateDataSection();
+    }
     if (isModalOpen('uploadModal')) {
         activateTab(nextTab);
         // A reopen during the closing animation must cancel the pending close.

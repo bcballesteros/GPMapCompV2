@@ -1,5 +1,11 @@
 import proj4 from 'proj4';
 
+export function wgs84UtmDefinition(code) {
+    if ((code >= 32601 && code <= 32660) || (code >= 32701 && code <= 32760)) {
+        return `+proj=utm +zone=${code % 100} ${code >= 32700 ? '+south' : ''} +datum=WGS84 +units=m +no_defs`;
+    }
+}
+
 export function resolveSourceProjection({ organization, code, definition, name } = {}) {
     const authority = String(organization || '').toUpperCase();
     const id = Number(code);
@@ -7,9 +13,7 @@ export function resolveSourceProjection({ organization, code, definition, name }
     let source;
     if (authority === 'EPSG' && [4326, 3857].includes(id)) source = `EPSG:${id}`;
     // WGS84 UTM has fully specified, unambiguous parameters.
-    if (authority === 'EPSG' && ((id >= 32601 && id <= 32660) || (id >= 32701 && id <= 32760))) {
-        source = `+proj=utm +zone=${id % 100} ${id >= 32700 ? '+south' : ''} +datum=WGS84 +units=m +no_defs`;
-    }
+    if (!source && authority === 'EPSG') source = wgs84UtmDefinition(id);
     if (!source && definition && !/^undefined$/i.test(definition.trim())) {
         // Do not let proj4 silently use an identity datum shift for an unknown datum.
         const wgs84 = /(?:DATUM|ENSEMBLE)\s*\[\s*"(?:WGS_?1984|WGS_?84|World Geodetic System 1984)/i.test(definition)

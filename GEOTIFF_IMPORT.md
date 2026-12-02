@@ -1,0 +1,59 @@
+# Local GeoTIFF import
+
+Open **Add GeoTIFF** in Tools & Properties, or choose **GeoTIFF** under Add Geospatial Data. Select a local `.tif` or `.tiff` file. The picker lists its size, dimensions, CRS, and internal overview count when available. **Upload** becomes available after validation. It adds the raster and zooms to its geographic extent.
+
+Use the Layers panel to set visibility or opacity, rename, zoom, and remove the layer. On desktop, drag its handle to change its position in the layer stack. Export and Share rasterize visible raster layers in their stack position together with the rest of the composition. Only Share sends the rendered output to the existing Share service.
+
+## Compatibility
+
+| Property | Supported profile |
+| --- | --- |
+| Container | Classic TIFF with embedded GeoTIFF metadata, including compatible local COGs |
+| Samples | Unsigned 8-bit grayscale (BlackIsZero or WhiteIsZero), interleaved RGB, or RGBA tagged with unassociated (straight) or associated (premultiplied) alpha |
+| Compression | None, LZW, Deflate and legacy TIFF Deflate tags. LZW and Deflate accept no predictor or the horizontal differencing predictor. |
+| Georeferencing | North-up pixel-is-area bounds, using a pixel scale and upper-left tie point or a north-up affine matrix. Pixel width and height may differ by up to 2× in source CRS units. |
+| Coordinate reference systems | EPSG:4326, EPSG:3857, WGS 84 UTM EPSG:32601–32660 and EPSG:32701–32760, and the native PRS92 / UTM Zone 51N profile below. The raster must fall within the Web Mercator map area. |
+| Storage | Bounded strips or internal tiles. A pyramid uses tiled, reduced-resolution image directories ordered from finest to coarsest and aligned to the base image, with matching CRS and alpha mode. |
+| Transparency | RGB and RGBA NoData compares all three stored color channels before alpha conversion. Other RGBA pixels use the declared alpha band. Associated alpha is converted to straight RGBA per tile, with transparent black for zero alpha. |
+
+**Native PRS92 / UTM Zone 51N** uses Clarke 1866, metre units, and the EPSG:15708 datum transformation within its recorded Philippines bounds. The GeoTIFF must identify PRS92 through its embedded GeoKeys and specify UTM Zone 51N through projection code 16051 or the full matching Transverse Mercator parameters. Philippine Transverse Mercator zones such as EPSG:3124 use a different grid and are outside this profile. Files with incomplete or contradictory GeoKeys require correction or reprojection in a GIS.
+
+Use 256 or 512 pixel tiles when preparing imagery. For a raster larger than the no-overview limit, build a tiled internal pyramid whose coarsest level is at most 1,024 pixels on the longest side. Keep the same coverage and sample layout at every level.
+
+BigTIFF, JPEG-in-TIFF, other codecs, internal mask IFDs, separate sample planes, pixel-is-point data, rotated or skewed affine transforms, sidecars, SubIFDs, multiple pages, sparse blocks, remote COG URLs, and arbitrary or unknown CRSs are unsupported. Re-export imagery with a supported CRS and profile in a GIS if the picker rejects it. Elevation and multispectral display are outside this profile.
+
+## Provisional device limits
+
+| Limit | Recognizable non-touch desktop | Constrained or unrecognized device |
+| --- | ---: | ---: |
+| Encoded file | 512 MiB | 128 MiB |
+| Width or height | 32,768 px | 16,384 px |
+| Base pixels | 256 million | 64 million |
+| Base pixels without a sufficiently coarse internal overview | 32 million | 16 million |
+| Base decoded bytes without a sufficiently coarse internal overview | 128 MiB | 64 MiB |
+| Stored tile axis | 512 px | 512 px |
+| Encoded or estimated decoded bytes per stored strip or tile | 4 MiB | 2 MiB |
+| TIFF metadata reads and image directories | 4 MiB / 16 | 2 MiB / 12 |
+| Concurrent raster tile reads | 4 | 2 |
+| Visible tile entries per raster frame | 256 | 128 |
+| Estimated RGBA texture bytes per raster frame | 64 MiB | 32 MiB |
+| Visible managed raster layers | 2 | 1 |
+
+These limits are admission and scheduling safeguards. A highly compressed file can still need substantial decoding memory, and the GPU also needs space for reprojection, textures, and output canvases. A raster that passes validation can exceed a particular browser or device's available resources. Hide other rasters, use smaller tiled scenes with overviews, or clip and resample the scene in a GIS if rendering is slow or fails.
+
+## If validation fails
+
+- For a base pixel or axis limit, clip the area or resample to a coarser resolution first. The base-image limits apply to tiled TIFFs and COGs with overviews. The 13,600 × 20,200 ELUM raster and its full-resolution COG each have 274,720,000 pixels, above the 256,000,000 desktop cap.
+- For a missing or insufficient overview, make a tiled GeoTIFF or COG and build internal overviews down to 1,024 pixels or less on the longest side. Use the application's base-image limits to decide whether to clip or resample first.
+- For a CRS or format message, check the embedded CRS and TIFF profile in a GIS. If reprojecting PRS92 to WGS 84, use a verified datum transformation. For damaged or incomplete data, obtain a fresh copy or re-export it.
+- If the browser cannot read the file, copy or download it to a local folder and reselect it. For a read timeout, try a local copy or smaller tiled raster with internal overviews.
+- If the reader or a module fails to start, reload the application. If the failure recurs, check Console and Network for failed JavaScript requests. Reader diagnostics report the phase, error code, worker asset URL when available, request ID when assigned, and available browser or worker exception details.
+
+## Implementation and verification
+
+- The picker checks the file size before reading and waits for the worker's ready message. The worker validates the directory chain, tags, CRS, dimensions, block index, and decoded block estimates using Blob slices. It reads and decodes only the blocks needed for displayed tiles, one storage block at a time, with decoded source caching disabled. Closing or replacing a selection stops its reader and clears pending work.
+- The OpenLayers data-tile source uses the admitted extent and overview levels directly. The worker supplies RGBA tiles for consistent NoData and alpha behavior, so map and output renderers use the same tile data. The texture cache targets 16 entries per renderer and grows to hold the current frame when needed. Visible tiles and reprojection buffers can raise peak memory above the cache estimate.
+- Export and Share serialize offscreen map rendering and create independent WebGL renderers. They wait for a complete frame and capture WebGL and canvas layers together. The renderers release their raster references when done, including when the live layer was removed while output was in progress.
+- `geotiff` is declared directly at the same version already locked through OpenLayers because the admission and worker code import its TIFF reader and decoders. Vite emits ES modules for the worker's decoder chunks.
+
+The focused regression commands are `node --test tests/geotiff.test.js` and, after `npm run build`, `$env:TEST_GEOTIFF_BROWSER='1'; node --test tests/geotiff.browser.test.js` in PowerShell. The browser tests intercept Share requests and cover development and production builds. Batch E2.2 review fixtures and GDAL/PROJ controls are local under `.ai/reviews/batch-e/`. Browser emulation covers constrained-device layout and policy. Physical-device capacity and larger tiled rasters require separate acceptance.

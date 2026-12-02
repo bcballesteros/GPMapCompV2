@@ -5,6 +5,7 @@ import { invalidateSymbology } from './symbology-common.js';
 import { isImportedVectorStyle, getImportedVectorLegendDescriptors } from './vector-sld-symbology.js';
 import { DEFAULT_LAYER_COLOR, DEFAULT_LINE_STROKE_WIDTH, DEFAULT_POLYGON_STROKE_WIDTH, DEFAULT_POINT_SIZE, DEFAULT_VECTOR_OPACITY, ANNOTATION_LAYER_ID } from '../config/constants.js';
 import { DEFAULT_VIEW_PADDING } from '../config/defaults.js';
+import { getGeoTiffPolicy, rasterVisibilityLimitMessage } from '../services/geotiff-policy.js';
 import ol from '../lib/ol.js';
 import { createBasemapLayer } from '../config/basemaps.js';
 import { getLayerRecord, getMap, getState, removeLayerRecord, setActiveBasemap, setCurrentLayerName, setLayerRecord } from '../state/store.js';
@@ -164,6 +165,36 @@ export function addWmsLayer(layerName, source, layer, metadata = {}) {
     return getLayerRecord(layerName);
 }
 
+export function canShowRasterLayer() {
+    const visible = Object.values(getState().uploadedLayers)
+        .filter(record => record.isRaster && record.layer.getVisible()).length;
+    return visible < getGeoTiffPolicy().visibleLayers;
+}
+
+export function addRasterLayer(layerName, layer, { metadata, file, policy }) {
+    if (!canShowRasterLayer()) throw new Error(rasterVisibilityLimitMessage(policy));
+    const record = {
+        layer, source: layer.getSource(), isRaster: true, opacity: 1,
+        sourceFormat: 'geotiff', sourceFileName: file.name, sourceCrs: metadata.crsLabel,
+        layerExtent: metadata.extent, layerExtentProjection: metadata.projectionCode
+    };
+    const map = getMap();
+    const previousName = getState().currentLayerName;
+    layer.set('name', layerName);
+    try {
+        map.addLayer(layer);
+        setLayerRecord(layerName, record);
+        insertOrderedOverlay(map, eligibleOverlays(getState().uploadedLayers), layer, { establish: true });
+        setCurrentLayerName(layerName);
+    } catch (error) {
+        map.removeLayer(layer);
+        removeLayerRecord(layerName);
+        setCurrentLayerName(previousName);
+        throw error;
+    }
+    return record;
+}
+
 function normalizeExtent(extent, allowDegenerate = false) {
     if (!Array.isArray(extent) || extent.length !== 4) {
         return null;
@@ -216,7 +247,7 @@ function getStoredRecordExtent(record) {
     }
 
     try {
-        return normalizeExtent(ol.proj.transformExtent(storedExtent, sourceProjection, mapProjection));
+        return normalizeExtent(ol.proj.transformExtent(storedExtent, sourceProjection, mapProjection, record.isRaster ? 8 : undefined));
     } catch {
         return null;
     }
@@ -248,6 +279,7 @@ export function removeManagedLayer(layerName) {
     }
 
     getMap().removeLayer(record.layer);
+    if (record.isRaster) record.layer.dispose();
     invalidateSymbology(record);
     removeLayerRecord(layerName);
 }
@@ -284,7 +316,7 @@ export function updateManagedLayerStyle(layerName, styleFactory) {
         return;
     }
 
-    if (record.isWMS) {
+    if (record.isWMS || record.isRaster) {
         record.layer.setOpacity(record.opacity);
         return;
     }
@@ -304,7 +336,7 @@ export function updateManagedLayerStyle(layerName, styleFactory) {
 
 export function getManagedLayerLegendDescriptors(layerName) {
     const record = getLayerRecord(layerName);
-    if (!record || record.isWMS) return [];
+    if (!record || record.isWMS || record.isRaster) return [];
     if (isImportedVectorStyle(record)) return getImportedVectorLegendDescriptors(record, layerName);
     if (record.isPolygonLayer) {
         return getPolygonLegendDescriptors(record, layerName).map(entry => ({
@@ -345,7 +377,7 @@ export function getManagedLayerLegendDescriptors(layerName) {
  */
 export function getManagedLayerLabelFields(layerName) {
     const record = getLayerRecord(layerName);
-    if (!record || record.isWMS) {
+    if (!record || record.isWMS || record.isRaster) {
         return [];
     }
 
@@ -360,7 +392,7 @@ export function getManagedLayerLabelFields(layerName) {
  */
 export function setManagedLayerLabelField(layerName, labelField) {
     const record = getLayerRecord(layerName);
-    if (!record || record.isWMS) {
+    if (!record || record.isWMS || record.isRaster) {
         return false;
     }
 

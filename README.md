@@ -48,7 +48,7 @@ See [Layers panel implementation and acceptance checks](LAYERS_PANEL.md).
 - GeoPackage (.gpkg), vector feature tables with table selection
 - KML
 - CSV
-- GeoTIFF (limited support)
+- Local GeoTIFF and compatible local Cloud Optimized GeoTIFF (COG)
 - Web Map Service (WMS)
 - Geoportal Layer integration
 
@@ -154,7 +154,10 @@ In Upload Dataset, the GeoJSON format also accepts .json files created with Save
 
 ### Raster Data
 
-- GeoTIFF (.tif / .tiff) *(limited support)*
+- Local classic GeoTIFF (.tif / .tiff), including compatible local COGs. Use **Add GeoTIFF** or select **GeoTIFF** in Add Geospatial Data.
+- Supports north-up unsigned 8-bit grayscale, RGB, and RGBA with straight or premultiplied alpha. Supported embedded CRSs include WGS 84, Web Mercator, WGS 84 UTM, and the verified native PRS92 / UTM Zone 51N profile. Files are read in the browser. Visible raster layers are included in Export and Share previews and PNG, JPEG, and PDF output.
+
+See [Local GeoTIFF import](GEOTIFF_IMPORT.md) for compatible CRS and compression, overview requirements, device limits, and troubleshooting.
 
 ### Online Services
 
@@ -291,7 +294,7 @@ Future development will continue to focus on improving usability, performance, a
 Planned areas of enhancement include:
 
 - Additional export customization
-- Improved GeoTIFF support
+- Remote COG and additional GeoTIFF profiles
 - Enhanced editing capabilities
 - Additional map layout elements
 - Performance optimizations

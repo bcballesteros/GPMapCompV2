@@ -161,6 +161,7 @@ export function closeModal(modalId) {
     }
 
     modal.classList.remove('visible');
+    window.dispatchEvent(new CustomEvent('gpmap:modalclosing', { detail: { modalId } }));
 
     window.setTimeout(() => {
         if (modal.classList.contains('active') && !modal.classList.contains('visible')) {

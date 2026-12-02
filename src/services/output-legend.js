@@ -11,7 +11,7 @@ export function captureOutputLegend(map, records) {
         .sort((a, b) => (a.layer.getZIndex() ?? 0) - (b.layer.getZIndex() ?? 0) || a.index - b.index)
         .flatMap(({ layer }) => {
             const managed = byLayer.get(layer);
-            if (!managed || managed.record.isWMS || !layer.isVisible(map.getView())) return [];
+            if (!managed || managed.record.isWMS || managed.record.isRaster || !layer.isVisible(map.getView())) return [];
             const entries = getManagedLayerLegendDescriptors(managed.name);
             return entries.length ? [{ identity: managed.name, name: managed.record.displayName || managed.name,
                 entries: structuredClone(entries).map(entry => ({ ...entry, layerOpacity: layer.getOpacity() })) }] : [];

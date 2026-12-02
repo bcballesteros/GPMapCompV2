@@ -24,7 +24,15 @@ export function syncLabelAttributeControl() {
 
     const layerName = getSelectedLayerName();
     const record = layerName ? getLayerRecord(layerName) : null;
-    const fields = record && !record.isWMS ? getManagedLayerLabelFields(layerName) : [];
+    const fields = record && !record.isWMS && !record.isRaster ? getManagedLayerLabelFields(layerName) : [];
+    for (const control of document.querySelectorAll('.layer-information-section .label-attribute-control, .layer-information-section .feature-labels-control, #attributeTableButton')) {
+        control.hidden = Boolean(record?.isRaster);
+    }
+    const rasterInfo = document.getElementById('rasterLayerInformation');
+    if (rasterInfo) {
+        rasterInfo.hidden = !record?.isRaster;
+        rasterInfo.textContent = record?.isRaster ? `Local GeoTIFF · ${record.sourceCrs}` : '';
+    }
 
     select.replaceChildren();
     if (!fields.length) {
@@ -69,7 +77,7 @@ export function initializeLabelAttributeControl() {
 }
 
 function getAttributeRows(record) {
-    if (!record || record.isWMS) {
+    if (!record || record.isWMS || record.isRaster) {
         return [];
     }
 
@@ -184,7 +192,7 @@ export function openAttributeTable() {
         return;
     }
 
-    if (record.isWMS) {
+    if (record.isWMS || record.isRaster) {
         showToast('Attributes Unavailable', 'Attribute tables are only available for uploaded vector layers.', 'warning', 2200);
         return;
     }

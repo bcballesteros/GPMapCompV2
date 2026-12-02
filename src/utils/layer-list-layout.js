@@ -9,6 +9,7 @@ export function topToBottomLayers(map) {
 
 export function layerSourceType(record, options = {}) {
     if (record?.isAnnotation) return 'Annotation';
+    if (record?.isRaster) return 'GeoTIFF';
     if (record?.isGP || options.isGP) return 'Geoportal';
     if (record?.isWMS || options.isWMS) return 'WMS';
     // geojson also identifies empty and mixed-geometry vector imports.

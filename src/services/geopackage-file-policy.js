@@ -4,12 +4,16 @@ export const GEOPACKAGE_DESKTOP_BYTES = 500 * MIB;
 
 // Restrict the higher cap to recognizable non-touch desktops. Browser identity
 // is approximate and does not measure available memory.
-export function getGeoPackageFileLimit(device = globalThis.navigator) {
+export function isNonTouchDesktop(device = globalThis.navigator) {
     const hints = device?.userAgentData;
     const platform = hints?.platform || device?.platform || '';
     const desktop = /^(Windows|Win32|Win64|macOS|MacIntel|Linux(?: x86_64| i[36]86)?|Chrome OS)$/i.test(platform);
     const mobile = hints?.mobile === true || /Android|Mobile|Tablet|iPhone|iPad|iPod/i.test(device?.userAgent || '');
-    return desktop && !mobile && device?.maxTouchPoints === 0
+    return desktop && !mobile && device?.maxTouchPoints === 0;
+}
+
+export function getGeoPackageFileLimit(device) {
+    return isNonTouchDesktop(device)
         ? GEOPACKAGE_DESKTOP_BYTES
         : GEOPACKAGE_BASELINE_BYTES;
 }

@@ -47,7 +47,8 @@ const importHelp = {
     geojson: help('Import GeoJSON', 'Choose a .geojson or .json file with vector features, then choose Upload.'),
     kml: help('Import KML', 'Choose a .kml file with map features, then choose Upload.'),
     csv: help('Import CSV points', 'Choose a CSV with latitude and longitude columns, then choose Upload to plot the coordinates.'),
-    geopackage: help('Import a vector GeoPackage', 'Choose a .gpkg file to list the vector feature tables available to import.')
+    geopackage: help('Import a vector GeoPackage', 'Choose a .gpkg file to list the vector feature tables available to import.'),
+    geotiff: help('Import a local GeoTIFF', 'Choose a north-up 8-bit GeoTIFF or local COG with an embedded CRS. After validation, choose Upload.')
 };
 
 const drawingInstructions = {
@@ -59,6 +60,8 @@ const drawingInstructions = {
 
 function layerHelp(name, record) {
     if (!record || name === ANNOTATION_LAYER_ID || name === DRAWING_LAYER_ID) return null;
+    if (record.isRaster) return help(`GeoTIFF layer selected · ${name}`,
+        'Expand its controls to adjust opacity, or use the layer menu to rename it or zoom to its extent.');
     if (record.isGP || record.isWMS) {
         return help(`${record.isGP ? 'Geoportal' : 'WMS'} layer selected · ${name}`,
             'Toggle visibility or expand the layer to adjust opacity. Use the layer menu to rename it or zoom to its available extent.');
@@ -118,7 +121,7 @@ function modalHelp(id, step) {
         if (type === 'geopackage' && getState().currentLayerData?.tables?.length) {
             return help('Choose GeoPackage tables', 'Check the vector feature tables to add, then choose Upload. Each selected table becomes a layer.');
         }
-        return importHelp[type] || help('Add geospatial data', 'Choose a supported vector file type, or select the WMS or Geoportal tab.');
+        return importHelp[type] || help('Add geospatial data', 'Choose a supported local file type, or select the WMS or Geoportal tab.');
     }
     if (id === 'exportModal') {
         const format = document.querySelector('#exportModal input[name="exportFormat"]:checked')?.value.toUpperCase();
@@ -348,6 +351,7 @@ export function initializeSmartHelp(map) {
 }
 
 function labelHelp(record) {
+    if (record?.isRaster) return help('GeoTIFF layer information', `The selected raster uses ${record.sourceCrs}. Its display controls are in the Layers panel.`);
     if (!record || record.isWMS || record.isGP) {
         return help('Layer Information', 'Select an uploaded vector layer to view its attribute table and label options.');
     }

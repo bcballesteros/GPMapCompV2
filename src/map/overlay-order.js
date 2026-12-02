@@ -7,7 +7,7 @@ export const isOverlayOrderUpdating = map => updatingMaps.has(map);
 
 export function eligibleOverlays(records) {
     return Object.values(records).filter(record => !record.isAnnotation &&
-        (record.isWMS || record.isGP || record.geojson || record.isPointLayer || record.isLineLayer || record.isPolygonLayer))
+        (record.isRaster || record.isWMS || record.isGP || record.geojson || record.isPointLayer || record.isLineLayer || record.isPolygonLayer))
         .map(record => record.layer).filter(Boolean);
 }
 
@@ -37,10 +37,11 @@ function normalize(map, topFirst) {
     map.dispatchEvent('change:overlayorder');
 }
 
-export function insertOrderedOverlay(map, eligible, added) {
-    if (!controlledMaps.has(map)) return;
+export function insertOrderedOverlay(map, eligible, added, { establish = false } = {}) {
+    if (!establish && !controlledMaps.has(map)) return;
     const allowed = new Set(eligible);
     normalize(map, [added, ...topToBottomLayers(map).filter(layer => layer !== added && allowed.has(layer))]);
+    controlledMaps.add(map);
 }
 
 export function prepareOrderedBasemap(map, layer) {

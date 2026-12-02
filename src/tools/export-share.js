@@ -1,5 +1,8 @@
 import { createExportCanvas, createPdfBlobFromCanvas, downloadBlob } from '../services/export-service.js';
 import { MapRenderError, observeMapRender } from '../services/map-render-readiness.js';
+import { getNamriaOutputTileError, NamriaOutputError, setNamriaOutputTileLoader } from '../services/namria-output-tiles.js';
+import { cloneRasterLayer, isRasterLayer, rasterIntersectsView, waitForRasterSource } from '../map/raster-layer.js';
+import { getGeoTiffPolicy } from '../services/geotiff-policy.js';
 import { getLayerRecord, getMap, getState } from '../state/store.js';
 import { closeModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
@@ -327,6 +330,7 @@ function cloneMapLayer(layer, snapshotResolution) {
         maxZoom: layer.getMaxZoom(),
         properties: { basemapId: layer.get('basemapId'), name: layer.get('name') }
     };
+    if (isRasterLayer(layer)) return cloneRasterLayer(layer, commonOptions);
 
     if (layer instanceof ol.layer.Vector) {
         let vectorSource = source;
@@ -690,14 +694,20 @@ function syncExportView(exportMap, mainMap, exportSize) {
     exportView.setRotation(mainView.getRotation() || 0);
 }
 
+class RasterRenderError extends MapRenderError {}
+
 async function renderExportMapAttempt(mainMap, width, height, attempt) {
     const target = createExportMapTarget(width, height);
+    const tileRequests = new AbortController();
     let exportMap = null;
     let observer = null;
     let mainSources = new Set();
+    const rasterFrames = new Map();
+    let rasters = [];
 
     try {
         const mainView = mainMap.getView();
+        const hasRaster = mainMap.getLayers().getArray().some(isRasterLayer);
         // Retain ownership information even if live layers change while waiting.
         mainSources = new Set(mainMap.getLayers().getArray().map((layer) => layer.getSource?.()));
         exportMap = new ol.Map({
@@ -705,6 +715,7 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
             interactions: [],
             layers: [],
             pixelRatio: 1,
+            ...(hasRaster && { maxTilesLoading: getGeoTiffPolicy().tileLoads }),
             view: new ol.View({
                 center: mainView.getCenter(),
                 resolution: mainView.getResolution(),
@@ -716,17 +727,42 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
         // No target means OpenLayers cannot request tiles while layers and the
         // final view are configured. Observe fresh sources before setTarget().
         rebuildMapLayers(exportMap, mainMap);
+        const namria = exportMap.getLayers().getArray().find(layer => layer.get('basemapId') === 'namria');
+        if (namria?.getSource() instanceof ol.source.XYZ) {
+            setNamriaOutputTileLoader(namria.getSource(), tileRequests.signal);
+        }
         exportMap.setSize([width, height]);
         syncExportView(exportMap, mainMap, [width, height]);
+        rasters = exportMap.getLayers().getArray().filter(layer => isRasterLayer(layer) &&
+            rasterIntersectsView(layer, exportMap.getView(), [width, height]));
+        if (rasters.length) {
+            try {
+                const deadline = AbortSignal.timeout(15000);
+                await Promise.all(rasters.map(layer => waitForRasterSource(layer.getSource(), deadline)));
+            } catch (error) {
+                throw new RasterRenderError(`GeoTIFF output could not initialize. ${error.message}`);
+            }
+            for (const layer of rasters) {
+                layer.on('postrender', event => rasterFrames.set(layer, event.context));
+            }
+        }
         observer = observeMapRender(exportMap, {
             sources: getVisibleLayerSources(exportMap),
             rejectLoadErrors: true,
+            getTileError: getNamriaOutputTileError,
             debug: (event, details) => debugPreview(event, { role: 'static-output', attempt, ...details })
         });
         exportMap.setTarget(target);
         exportMap.updateSize();
         exportMap.renderSync();
-        await observer.ready;
+        try {
+            await observer.ready;
+        } catch (error) {
+            if (rasters.length && !(error instanceof NamriaOutputError)) {
+                throw new RasterRenderError(`${error.message}. Check the visible GeoTIFF and map service layers before retrying.`);
+            }
+            throw error;
+        }
 
         const mapCanvas = createExportCanvas(width, height);
         const mapContext = mapCanvas.getContext('2d');
@@ -737,6 +773,19 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
 
         mapContext.imageSmoothingEnabled = false;
 
+        if (rasters.length) {
+            // The default WebGL drawing buffer can be cleared after compositing.
+            // Redraw the confirmed frame and copy all canvases in the same task.
+            rasterFrames.clear();
+            exportMap.renderSync();
+            for (const layer of rasters) {
+                const gl = rasterFrames.get(layer);
+                if (!gl || gl.isContextLost() || !gl.drawingBufferWidth || !gl.drawingBufferHeight ||
+                    !exportMap.getViewport().contains(gl.canvas)) {
+                    throw new RasterRenderError(`GeoTIFF layer "${layer.get('name') || 'GeoTIFF'}" could not be captured. Try hiding other layers or using a smaller viewport.`);
+                }
+            }
+        }
         const rendered = drawMapViewportToContext(
             exportMap,
             mapContext,
@@ -752,7 +801,13 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
 
         debugPreview('static-output:capture', { attempt, ...observer.snapshot() });
         return mapCanvas;
+    } catch (error) {
+        if (rasters.length && !(error instanceof RasterRenderError || error instanceof NamriaOutputError)) {
+            throw new RasterRenderError('GeoTIFF output could not be rendered. Check WebGL and try hiding other raster layers.', { cause: error });
+        }
+        throw error;
     } finally {
+        tileRequests.abort();
         try {
             observer?.dispose();
             if (exportMap) {
@@ -770,12 +825,27 @@ async function renderExportMapAttempt(mainMap, width, height, attempt) {
     }
 }
 
+let outputQueue = Promise.resolve();
+
 async function renderExportMapToCanvas(mainMap, width, height) {
+    const previous = outputQueue;
+    let release;
+    outputQueue = new Promise(resolve => { release = resolve; });
+    await previous;
+    try {
+        return await renderExportMapAttempts(mainMap, width, height);
+    } finally {
+        release();
+    }
+}
+
+async function renderExportMapAttempts(mainMap, width, height) {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
         try {
             return await renderExportMapAttempt(mainMap, width, height, attempt);
         } catch (error) {
-            if (!(error instanceof MapRenderError) || attempt === 2) {
+            if (!(error instanceof MapRenderError) || attempt === 2 ||
+                (error instanceof NamriaOutputError && !error.retryable)) {
                 throw error;
             }
             // A new detached map and fresh tile sources discard failed tile
@@ -801,6 +871,8 @@ export async function renderMapToCanvas() {
     let mapCanvas;
     try {
         mainMap.getLayers().forEach(layer => {
+            if (isRasterLayer(layer) && (!layer.isVisible(view) || layer.getOpacity() === 0 ||
+                !rasterIntersectsView(layer, view, mainMap.getSize()))) return;
             const clone = cloneMapLayer(layer, view.getResolution());
             if (clone) {
                 clone.setVisible(layer.isVisible(view));
@@ -920,7 +992,8 @@ export async function downloadMap() {
             : conversionFailure && format === 'jpeg'
                 ? 'Could not create the JPEG export.'
                 : 'The export could not be completed.';
-        showToast('Export Failed', error instanceof OutputSizeError ? error.message : failureMessage, 'error');
+        showToast('Export Failed', error instanceof OutputSizeError || error instanceof RasterRenderError || error instanceof NamriaOutputError
+            ? error.message : failureMessage, 'error');
     } finally {
         setExportBusyState(false);
     }
@@ -1028,7 +1101,8 @@ export async function sendMap(event) {
         setShareResult({ success: delivery.success, message: delivery.message });
         return delivery.success;
     } catch (error) {
-        setShareResult({ error: error instanceof OutputSizeError ? error.message : 'Unable to share the map. Please try again.' });
+        setShareResult({ error: error instanceof OutputSizeError || error instanceof RasterRenderError || error instanceof NamriaOutputError
+            ? error.message : 'Unable to share the map. Please try again.' });
         return false;
     } finally {
         setSharePending(false);

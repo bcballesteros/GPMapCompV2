@@ -4725,6 +4725,25 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     background: rgba(37, 99, 235, 0.04);
 }
 
+#uploadModal:has(#uploadPanel:not([hidden]) #geotiffSection:not([hidden])) > .modal {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+#uploadModal:has(#uploadPanel:not([hidden]) #geotiffSection:not([hidden])) .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+#uploadModal:has(#uploadPanel:not([hidden]) #geotiffSection:not([hidden])) :is(.modal-header, .modal-footer) {
+    flex-shrink: 0;
+}
+
+.layer-information-section [hidden] {
+    display: none;
+}
+
 .upload-area.active {
     border-color: var(--accent);
     background: rgba(37, 99, 235, 0.08);

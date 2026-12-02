@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -12,8 +13,15 @@ test('static output renders complete tiles, preserves composition, retries, and 
     timeout: 120000
 }, async (t) => {
     const fixture = await readFile(new URL('./static-map-output.browser.html', import.meta.url), 'utf8');
+    let corsResponses = 0;
+    const corsServer = createHttpServer((_request, response) => {
+        corsResponses++;
+        response.writeHead(404);
+        response.end();
+    });
     const vite = await createServer({
         configFile: false,
+        optimizeDeps: { include: ['geotiff'] },
         server: { host: '127.0.0.1', port: 0 },
         plugins: [{
             name: 'static-output-browser-test',
@@ -31,6 +39,11 @@ test('static output renders complete tiles, preserves composition, retries, and 
     try {
         await vite.listen();
         const { port } = vite.httpServer.address();
+        await new Promise((resolveListen, reject) => {
+            corsServer.once('error', reject);
+            corsServer.listen(0, '127.0.0.1', resolveListen);
+        });
+        const corsPort = corsServer.address().port;
         chrome = spawn(process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
             '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
             '--remote-debugging-port=0', `--user-data-dir=${profile}`,
@@ -73,13 +86,16 @@ test('static output renders complete tiles, preserves composition, retries, and 
         });
         await call('Page.enable');
         const loaded = new Promise(resolvePage => { resolveLoaded = resolvePage; });
-        await call('Page.navigate', { url: `http://127.0.0.1:${port}/__static_output_test` });
+        await call('Page.navigate', { url: `http://127.0.0.1:${port}/__static_output_test?corsPort=${corsPort}` });
         await loaded;
         const evaluation = await call('Runtime.evaluate', {
-            expression: 'window.fixtureReady.then(run => run())', awaitPromise: true, returnByValue: true
+            expression: 'window.fixtureReady.then(run => run()).catch(error => ({ failure: error.stack }))',
+            awaitPromise: true, returnByValue: true
         });
         const result = evaluation.result.value;
-        assert.equal(result.length, 18);
+        assert.equal(result?.failure, undefined);
+        assert.equal(result.length, 24);
+        assert.ok(corsResponses > 0, 'The cross-origin fixture returned an actual CORS-blocked response');
         for (const entry of result) t.diagnostic(JSON.stringify(entry));
     } finally {
         socket?.close();
@@ -89,6 +105,7 @@ test('static output renders complete tiles, preserves composition, retries, and 
             await exited;
         }
         await vite.close();
+        await new Promise(resolveClose => corsServer.close(resolveClose));
         // Only remove the specific temporary profile created by this test.
         assert.equal(dirname(resolve(profile)), resolve(tmpdir()));
         await rm(profile, { recursive: true, force: true, maxRetries: 3 });

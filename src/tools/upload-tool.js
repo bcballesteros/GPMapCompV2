@@ -1,15 +1,17 @@
 import { DEFAULT_LAYER_COLOR, DEFAULT_LAYER_NAME } from '../config/constants.js';
 import ol from '../lib/ol.js';
-import { addVectorLayer, addWmsLayer, fitLayerToView } from '../map/layer-manager.js';
+import { addRasterLayer, addVectorLayer, addWmsLayer, canShowRasterLayer, fitLayerToView } from '../map/layer-manager.js';
 import { getCurrentLayerData, getLayerRecord, getState, setCurrentLayerData, setCurrentLayerName } from '../state/store.js';
 import { formatFileSize } from '../utils/format.js';
 import { parseGeoJSONDataset, parseUploadFile, readGeoJSON } from '../services/shapefile-service.js';
 import { formatGeoPackageFileLimit, GEOPACKAGE_BASELINE_BYTES, getGeoPackageFileLimit, validateGeoPackageFile } from '../services/geopackage-file-policy.js';
+import { describeReaderError, GeoTiffError, workerRetry } from '../services/geotiff-errors.js';
+import { getGeoTiffPolicy, rasterVisibilityLimitMessage, validateGeoTiffFile } from '../services/geotiff-policy.js';
 import { FEATURE_SAVE_FORMAT, restoreFeatureSaveDocument, validateFeatureSaveDocument } from '../services/feature-save-service.js';
 import { geojsonToOpenLayers } from '../utils/geo.js';
 import { createGpLayerConfig } from '../services/gp-service.js';
 import { createWmsLayerConfig } from '../services/wms-service.js';
-import { addLayerItem, removeLayerItem } from '../ui/layers-panel.js';
+import { addLayerItem, removeLayerItem, selectLayer } from '../ui/layers-panel.js';
 import { showFeatureLoadResult } from '../ui/feature-saving.js';
 import { closeModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
@@ -29,10 +31,11 @@ let geojsonSelection = null;
 let gpkgSession = null;
 let gpkgRequestId = 0;
 let gpkgDiscovering = false;
+let rasterSelection = null;
 
 function formatLayerNameFromFileName(fileName = '') {
     const baseName = fileName
-        .replace(/\.(gpkg|geojson|json|kml|kmz|csv|zip|shp)$/i, '')
+        .replace(/\.(tiff?|gpkg|geojson|json|kml|kmz|csv|zip|shp)$/i, '')
         .replace(/[_-]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -108,6 +111,137 @@ function setUploadBusyState(isBusy, label = 'Processing file...') {
 function gpkgFeedback(message = '') {
     const element = document.getElementById('gpkgFeedback');
     if (element) element.textContent = message;
+}
+
+export function syncGeoTiffUploadAction() {
+    const action = document.getElementById('addDataPrimaryAction');
+    if (!action || document.getElementById('uploadPanel').hidden) return;
+    const raster = document.getElementById('dataTypeSelect').value === 'geotiff';
+    const busy = raster ? Boolean(rasterSelection?.pending) : uploadBusy || gpkgDiscovering;
+    action.disabled = busy || raster && !rasterSelection?.dataset;
+    if (busy) action.setAttribute('aria-busy', 'true');
+    else action.removeAttribute('aria-busy');
+}
+
+function rasterFeedback(message = '', state = '') {
+    const feedback = document.getElementById('geotiffFeedback');
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.dataset.state = state;
+}
+
+export function clearGeoTiffSelection() {
+    const input = document.getElementById('geotiffInput');
+    if (!input) return;
+    rasterSelection?.controller.abort();
+    rasterSelection?.dataset?.release();
+    rasterSelection = null;
+    input.value = '';
+    document.getElementById('geotiffFilePreview').classList.remove('active');
+    rasterFeedback();
+    if (getCurrentLayerData()?.type === 'geotiff') setCurrentLayerData(null);
+}
+
+async function handleGeoTiffSelect(event) {
+    const file = event.target.files[0];
+    clearGeoTiffSelection();
+    if (!file) {
+        syncGeoTiffUploadAction();
+        return;
+    }
+    const selection = { type: 'geotiff', file, controller: new AbortController(), pending: true };
+    rasterSelection = selection;
+    setCurrentLayerData(selection);
+    document.getElementById('geotiffFileName').textContent = file.name;
+    document.getElementById('geotiffFileSize').textContent = formatFileSize(file.size, { binaryUnits: true });
+    document.getElementById('geotiffFilePreview').classList.add('active');
+    rasterFeedback('Inspecting GeoTIFF metadata…');
+    syncGeoTiffUploadAction();
+    let dataset;
+    try {
+        const policy = getGeoTiffPolicy();
+        validateGeoTiffFile(file, policy);
+        const { inspectLocalGeoTiff } = await import('../services/geotiff-service.js').catch(cause => {
+            if (selection.controller.signal.aborted) throw selection.controller.signal.reason;
+            console.error('GeoTIFF reader failure', { code: 'module', phase: 'service import', cause: describeReaderError(cause) });
+            throw new GeoTiffError('module', workerRetry);
+        });
+        dataset = await inspectLocalGeoTiff(file, selection.controller.signal, policy);
+        if (rasterSelection !== selection) return;
+        const { width, height, crsLabel, overviewCount } = dataset.metadata;
+        rasterFeedback(`${width.toLocaleString()} × ${height.toLocaleString()} pixels · ${crsLabel}${overviewCount ? ` · ${overviewCount} internal ${overviewCount === 1 ? 'overview' : 'overviews'}` : ''}. Ready to upload.`, 'success');
+        applyDefaultLayerName(file);
+        selection.dataset = dataset;
+        dataset = null;
+    } catch (error) {
+        if (rasterSelection === selection) {
+            selection.file = null;
+            setCurrentLayerData(null);
+            rasterFeedback(error.message, 'warning');
+        }
+    } finally {
+        dataset?.release();
+        if (rasterSelection === selection) {
+            selection.pending = false;
+            syncGeoTiffUploadAction();
+        }
+    }
+}
+
+async function submitGeoTiff(selection, layerName) {
+    if (!selection.dataset || selection.pending) return;
+    const { dataset } = selection;
+    if (!canShowRasterLayer()) {
+        rasterFeedback(rasterVisibilityLimitMessage(dataset.policy), 'warning');
+        return;
+    }
+    selection.pending = true;
+    rasterFeedback('Preparing the raster layer…');
+    syncGeoTiffUploadAction();
+    let layer;
+    try {
+        const { createRasterLayer } = await import('../services/geotiff-service.js');
+        selection.controller.signal.throwIfAborted();
+        if (rasterSelection !== selection || !document.getElementById('uploadModal').classList.contains('visible')) return;
+        layer = createRasterLayer(dataset);
+        const record = addRasterLayer(layerName, layer, dataset);
+        layer.getSource().on('tileloaderror', event => {
+            const error = event.error || event.tile?.getError?.();
+            if (!record.layer.getVisible() || error?.name === 'AbortError') return;
+            const message = error instanceof GeoTiffError || event.error ? error.message
+                : 'A raster tile could not be rendered. Reopen the file or try a smaller tiled GeoTIFF.';
+            showToast('GeoTIFF Tile Failed', message, 'error');
+        });
+        try {
+            selectLayer(addLayerItem(layerName));
+            fitLayerToView(record);
+        } catch (error) {
+            removeLayerItem(layerName);
+            throw error;
+        }
+        layer = null; // The managed layer owns its raster resources from here.
+        clearGeoTiffSelection();
+        const nameInput = document.getElementById('layerName');
+        nameInput.value = '';
+        nameInput.dataset.autoLayerName = 'true';
+        closeModal('uploadModal');
+        showToast('Layer Added', `"${layerName}" was added as a GeoTIFF layer.`, 'success');
+    } catch (error) {
+        if (rasterSelection === selection) {
+            selection.dataset.release();
+            selection.dataset = null;
+            selection.file = null;
+            setCurrentLayerData(null);
+            rasterFeedback(`${error.message} Choose the file again to retry.`, 'warning');
+            showToast('GeoTIFF Import Failed', error.message, 'error');
+        }
+    } finally {
+        layer?.dispose();
+        if (rasterSelection === selection) {
+            selection.pending = false;
+            syncGeoTiffUploadAction();
+        }
+    }
 }
 
 export function clearGeoPackageSelection() {
@@ -213,7 +347,7 @@ function updateUploadLayerOptions(dataType) {
     const isFeatureSave = dataType === 'geojson' && Boolean(geojsonSelection?.featureSaveDocument);
     document.getElementById('layerName').closest('.form-group').style.display =
         dataType === 'geopackage' || isFeatureSave ? 'none' : 'block';
-    document.getElementById('layerColor').closest('.form-group').style.display = isFeatureSave ? 'none' : 'block';
+    document.getElementById('layerColor').closest('.form-group').style.display = isFeatureSave || dataType === 'geotiff' ? 'none' : 'block';
 }
 
 export async function handleGeoJSONSelect(event) {
@@ -307,6 +441,7 @@ export function clearCsvSelection() {
 export function updateDataSection() {
     const dataType = document.getElementById('dataTypeSelect').value;
     if (dataType !== 'geopackage') clearGeoPackageSelection();
+    if (dataType !== 'geotiff') clearGeoTiffSelection();
     if (getCurrentLayerData()?.type !== dataType) {
         if (dataType === 'geojson') {
             setCurrentLayerData(geojsonSelection);
@@ -324,10 +459,15 @@ export function updateDataSection() {
     document.getElementById('kmlSection').style.display = dataType === 'kml' ? 'block' : 'none';
     document.getElementById('csvSection').style.display = dataType === 'csv' ? 'block' : 'none';
     document.getElementById('gpkgSection').style.display = dataType === 'geopackage' ? 'block' : 'none';
+    document.getElementById('geotiffSection').hidden = dataType !== 'geotiff';
+    if (dataType === 'geotiff') {
+        document.getElementById('geotiffFileLimit').textContent = `${getGeoTiffPolicy().fileMiB} MiB`;
+    }
     if (dataType === 'geopackage') {
         document.getElementById('gpkgFileLimit').textContent = formatGeoPackageFileLimit(getGeoPackageFileLimit());
     }
     updateUploadLayerOptions(dataType);
+    syncGeoTiffUploadAction();
 }
 
 export async function submitUpload() {
@@ -344,6 +484,10 @@ export async function submitUpload() {
 
     const enteredLayerName = document.getElementById('layerName').value.trim();
     const layerName = makeUniqueLayerName(enteredLayerName || formatLayerNameFromFileName(currentLayerData.file?.name) || DEFAULT_LAYER_NAME);
+    if (currentLayerData.type === 'geotiff') {
+        await submitGeoTiff(currentLayerData, layerName);
+        return;
+    }
     const layerColor = document.getElementById('layerColor').value || DEFAULT_LAYER_COLOR;
     setUploadBusyState(true, 'Uploading...');
 
@@ -433,8 +577,32 @@ export async function submitUpload() {
 }
 
 export function initializeUploadForm() {
+    const rasterInput = document.getElementById('geotiffInput');
+    const rasterPicker = document.getElementById('geotiffPicker');
+    rasterInput?.addEventListener('change', handleGeoTiffSelect);
+    rasterPicker?.addEventListener('click', () => rasterInput.click());
+    rasterPicker?.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        rasterPicker.click();
+    });
+    document.getElementById('geotiffClear')?.addEventListener('click', () => {
+        clearGeoTiffSelection();
+        syncGeoTiffUploadAction();
+        rasterPicker.focus();
+    });
+    window.addEventListener('gpmap:modalclosing', event => {
+        if (event.detail?.modalId !== 'uploadModal' || !rasterSelection) return;
+        clearGeoTiffSelection();
+        syncGeoTiffUploadAction();
+    });
     window.addEventListener('gpmap:modalchange', event => {
         if (event.detail?.modalId !== 'uploadModal' || event.detail.isOpen) return;
+        clearGeoTiffSelection();
+        if (document.getElementById('dataTypeSelect').value === 'geotiff') {
+            document.getElementById('dataTypeSelect').value = 'shapefile';
+            updateDataSection();
+        }
         clearGeoPackageSelection();
         if (geojsonSelection) clearGeoJSONSelection();
     });

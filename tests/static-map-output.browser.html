@@ -3,12 +3,15 @@
 <body>
 <form id="shareForm"><div id="recipientChips"><input id="recipientEmail" type="text" value="recipient@example.test"></div><select id="shareFormat"><option value="png">PNG</option></select><button id="sendShareBtn"></button></form>
 <div id="shareFeedback"></div><button id="downloadBtn"></button><div id="toastContainer"></div>
+<div id="mapPreviewContainer"><div id="mapPreviewMap"></div><div id="mapPreviewPlaceholder"></div></div>
+<div id="sharePreviewContainer"><div id="sharePreviewMap"></div><div id="sharePreviewPlaceholder"></div></div>
 <script>window.fixtureReady = new Promise(resolve => { window.resolveFixture = resolve; });</script>
 <script type="module">
 import ol from '/src/lib/ol.js';
 import { createBasemapSource } from '/src/config/basemaps.js';
+import { createRasterLayer, inspectLocalGeoTiff } from '/src/services/geotiff-service.js';
 import { setMap } from '/src/state/store.js';
-import { downloadMap, generateMapOutput, sendMap } from '/src/tools/export-share.js';
+import { downloadMap, generateMapOutput, renderMapPreview, renderMapToCanvas, sendMap } from '/src/tools/export-share.js';
 
 function check(condition, message) {
     if (!condition) throw new Error(message);
@@ -152,6 +155,177 @@ async function assertOutputHasNorthArrow(blob, checkUncoveredMapPixels = true) {
     bitmap.close();
 }
 
+async function runNamriaCoverageCase(status, hasParent = false, withRaster = false) {
+    const source = createBasemapSource('namria');
+    const caseId = [status, hasParent, withRaster].join('-');
+    const tileUrl = source.getTileUrlFunction();
+    source.setTileUrlFunction((...args) => {
+        const url = tileUrl(...args);
+        return url && `${url}?fixture=${caseId}`;
+    });
+    const layer = new ol.layer.Tile({ source, properties: { basemapId: 'namria' } });
+    const grid = source.getTileGrid();
+    const map = new ol.Map({
+        layers: [layer], controls: [], interactions: [],
+        view: new ol.View({ center: grid.getTileCoordCenter([8, 130, 129]), zoom: 8 })
+    });
+    map.setSize([128, 96]);
+    setMap(map);
+    let raster;
+    if (withRaster) {
+        const response = await fetch('/tests/fixtures/geotiff/prs92-navigation.tif');
+        const file = new File([await response.blob()], 'e22-prs92.tif');
+        const dataset = await inspectLocalGeoTiff(file, new AbortController().signal);
+        raster = createRasterLayer(dataset);
+        dataset.release();
+        map.addLayer(raster);
+        map.setSize([1366, 768]);
+        map.getView().fit([13523548, 1783897, 13527232, 1785157], { size: map.getSize() });
+    }
+    const extent = map.getView().calculateExtent(map.getSize()).slice();
+
+    const fixture = document.createElement('canvas');
+    fixture.width = fixture.height = 256;
+    const context = fixture.getContext('2d');
+    context.fillStyle = 'red';
+    context.fillRect(0, 0, 256, 256);
+    context.fillStyle = 'lime';
+    context.fillRect(128, 0, 128, 128);
+    const blob = await new Promise(resolve => fixture.toBlob(resolve));
+    const nativeFetch = window.fetch;
+    const requests = [];
+    let pending = 0;
+    let peak = 0;
+    let cancelled = 0;
+    let sharePosts = 0;
+    let failureCount = 0;
+    window.__GP_PREVIEW_DEBUG__ = [];
+    window.fetch = async (url, { signal }) => {
+        if (String(url).endsWith('/api/share')) {
+            sharePosts++;
+            return new Response(JSON.stringify({ success: true }));
+        }
+        const [, z, x, y] = /\/PGP\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(new URL(url).pathname);
+        requests.push({ z: Number(z), x: Number(x), y: Number(y), signal });
+        pending++;
+        peak = Math.max(peak, pending);
+        try {
+            if (status === 503) {
+                const attempt = window.__GP_PREVIEW_DEBUG__.filter(entry => entry.event === 'static-output:retry').length + 1;
+                if (failureCount === attempt) {
+                    return await new Promise((_, reject) => signal.addEventListener('abort', () => {
+                        cancelled++;
+                        reject(signal.reason);
+                    }, { once: true }));
+                }
+                failureCount++;
+            }
+            await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    signal.removeEventListener('abort', abort);
+                    resolve();
+                }, 2);
+                function abort() {
+                    clearTimeout(timer);
+                    cancelled++;
+                    reject(signal.reason);
+                }
+                signal.addEventListener('abort', abort, { once: true });
+            });
+            if (status === 'CORS') {
+                // The fixture returns 404 without CORS permission. Fetch must
+                // reject instead of exposing a status to the tile loader.
+                const port = new URLSearchParams(location.search).get('corsPort');
+                return await nativeFetch(`http://127.0.0.1:${port}/__blocked_namria_tile`, { signal });
+            }
+            const parent = hasParent && Number(z) <= (withRaster ? 12 : 6);
+            return new Response(parent ? blob : null, {
+                status: parent ? 200 : status,
+                headers: status === 429 ? { 'Retry-After': '120' } : {}
+            });
+        } finally {
+            pending--;
+        }
+    };
+    try {
+        let canvas;
+        let error;
+        try { canvas = await renderMapToCanvas(); } catch (caught) { error = caught; }
+        if (hasParent && !withRaster) {
+            check(canvas, error?.message || 'No NAMRIA output');
+            const [red, green, blue] = canvas.getContext('2d').getImageData(1280, 960, 1, 1).data;
+            check(red === 0 && green === 255 && blue === 0, 'Parent tile was not cropped to the requested area');
+            const parents = requests.filter(request => request.z === 6);
+            check(parents.length === 1 && parents[0].x === 32 && parents[0].y === 32, 'Parent fetch was not shared');
+        } else if (!hasParent) {
+            const expected = { 404: 'no tile coverage', 429: 'rate limited', 503: 'HTTP 503', CORS: 'blocked this browser request' };
+            check(error?.message.includes(expected[status]), 'Required service failure did not block output with a NAMRIA diagnostic: ' + error?.message);
+            if (status === 503) {
+                check(requests.every(request => request.z >= 8), 'Non-404 failure requested a parent');
+                check(cancelled > 0, 'An in-flight request was not cancelled');
+            } else if (status === 404) {
+                check(requests.some(request => request.z === grid.getMinZoom()), 'Missing coverage did not exhaust the tile grid');
+            } else {
+                check(requests.every(request => request.z >= 8), 'An unreadable response or HTTP 429 was treated as a missing tile');
+            }
+            if (status === 429) {
+                check(/Try again in 120 seconds/.test(error.message), 'Preview did not report Retry-After');
+                const before = requests.length;
+                await renderMapPreview('test', 'export');
+                check(document.getElementById('mapPreviewPlaceholder').textContent.includes('rate limited'), 'Export preview did not identify NAMRIA throttling');
+                await downloadMap();
+                check(document.getElementById('toastContainer').textContent.includes('rate limited'), 'Export download did not identify NAMRIA throttling');
+                document.getElementById('recipientEmail').value = 'namria-test@example.test';
+                check(await sendMap() === false && sharePosts === 0, 'Rate-limited output reached the Share endpoint');
+                const feedback = document.getElementById('shareFeedback').textContent;
+                check(feedback.includes('rate limited'), 'Share feedback did not identify NAMRIA throttling: ' + feedback);
+                check(requests.length === before, 'Repeated Export or Share output ignored the service cooldown');
+            }
+        }
+        check(window.__GP_PREVIEW_DEBUG__.filter(entry => entry.event === 'static-output:retry').length === (status === 503 ? 1 : 0), 'Incorrect retry count');
+        check(pending === 0 && peak <= 4, `NAMRIA request concurrency or cleanup failed: ${caseId}, pending ${pending}, peak ${peak}`);
+        const coldRequests = requests.length;
+        const previewRequests = [];
+        if (hasParent) {
+            for (const kind of ['export', 'share', 'export', 'share']) {
+                const previous = requests.length;
+                await renderMapPreview('test', kind);
+                const target = document.getElementById(kind === 'export' ? 'mapPreviewMap' : 'sharePreviewMap');
+                const canvas = target.querySelector('canvas[role="img"]');
+                check(canvas, kind + ' NAMRIA preview failed: ' + target.nextElementSibling.textContent);
+                const ctx = canvas.getContext('2d');
+                if (withRaster) {
+                    const [centerX, centerY] = map.getView().getCenter();
+                    const resolution = map.getView().getResolution();
+                    const at = (x, y) => [683 + (x - centerX) / resolution, 384 - (y - centerY) / resolution]
+                        .map(value => Math.round(value * 2560 / 1366));
+                    const samples = [[13524160, [20, 210, 70]], [13525390, [208, 70, 22]], [13526620, [240, 210, 60]]];
+                    for (const [x, expected] of samples) {
+                        const pixel = ctx.getImageData(...at(x, 1784525), 1, 1).data;
+                        check(expected.every((value, i) => Math.abs(value - pixel[i]) <= 3), 'PRS92 raster sample changed: ' + pixel);
+                    }
+                    const [r, g, b] = ctx.getImageData(640, 100, 1, 1).data;
+                    check((r === 255 && g === 0 && b === 0) || (r === 0 && g === 255 && b === 0), 'NAMRIA basemap was missing behind the raster');
+                } else {
+                    const [red, green, blue] = ctx.getImageData(1280, 960, 1, 1).data;
+                    check(red === 0 && green === 255 && blue === 0, 'NAMRIA preview lost the correct parent quadrant');
+                }
+                previewRequests.push(requests.length - previous);
+            }
+            check(previewRequests.every(count => count === 0), 'Warm Export or Share preview re-requested NAMRIA tiles');
+            check(JSON.stringify(extent) === JSON.stringify(map.getView().calculateExtent(map.getSize())), 'Live map extent changed');
+        }
+        check(!document.querySelector('[aria-hidden="true"][style*="-100000px"]'), 'Temporary target leaked');
+        return { name: `NAMRIA ${status}${hasParent ? ' with parent tiles' : ''}${withRaster ? ' and PRS92 GeoTIFF' : ''}`, coldRequests, previewRequests, peak, cancelled };
+    } finally {
+        window.fetch = nativeFetch;
+        map.dispose();
+        raster?.dispose();
+        layer.dispose();
+        source.dispose();
+    }
+}
+
 window.resolveFixture(async () => {
     const results = [];
     for (const name of ['namria', 'namria-orthoimage-2011', 'namria-orthoimage-2013-2014', 'namria-orthorectified-radar', 'osm', 'google', 'bing', 'arcgis-aerial']) {
@@ -167,6 +341,12 @@ window.resolveFixture(async () => {
     results.push(await runCase({ name: 'JPEG', format: 'jpeg' }));
     results.push(await runCase({ name: 'PDF', format: 'pdf' }));
     results.push(await runCase({ name: 'rotated view', rotation: Math.PI / 4 }));
+    results.push(await runNamriaCoverageCase(404, true));
+    results.push(await runNamriaCoverageCase(404, true, true));
+    results.push(await runNamriaCoverageCase(404));
+    results.push(await runNamriaCoverageCase(503));
+    results.push(await runNamriaCoverageCase('CORS'));
+    results.push(await runNamriaCoverageCase(429));
     return results;
 });
 </script>
