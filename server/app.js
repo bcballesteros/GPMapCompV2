@@ -1,11 +1,15 @@
 import express from 'express';
 import apiRouter from './routes/index.js';
 import publicShareRouter from './routes/publicShare.js';
+import { createKmlImportRouter } from './routes/kmlImport.js';
+import { readKmlImportConfig } from './config/kmlImport.js';
 import { SHARE_MAX_REQUEST_BYTES } from './config/share.js';
 
-export function createApp() {
+export function createApp({ kmlImportConfig = readKmlImportConfig() } = {}) {
   const app = express();
 
+  // Import endpoints apply their own content-type, body size, and error handling.
+  app.use('/api/import/kml', createKmlImportRouter(kmlImportConfig));
   app.use('/api/share', express.json({ limit: SHARE_MAX_REQUEST_BYTES }));
   app.use('/api', express.json());
   app.use('/api', apiRouter);

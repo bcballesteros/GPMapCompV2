@@ -16,6 +16,7 @@ import { showToast } from '../ui/toast.js';
 import { bindAnnotationPopupDismissal } from '../ui/toolbar.js';
 import { initializeFeatureSaving, loadFeaturesFromFile, openFeatureSaveDialog, saveSelectedFeatures } from '../ui/feature-saving.js';
 import { handleGeoPackageSelect, clearGeoPackageSelection } from '../tools/upload-tool.js';
+import { captureExternalKmlLink, initializeExternalKmlImport } from './external-kml-import.js';
 
 function runOptionalStartupStep(label, callback) {
     try {
@@ -119,6 +120,7 @@ function bindGlobalHandlers() {
 
 export function bootstrapApp() {
     try {
+        captureExternalKmlLink();
         bindModalOverlayDismissal();
         initializeMap({
             getSelectedAnnotationMode,
@@ -145,6 +147,7 @@ export function bootstrapApp() {
         runOptionalStartupStep('GP form init', () => initializeGpLayerForm());
         runOptionalStartupStep('geospatial data modal init', () => initializeGeospatialDataModal());
         runOptionalStartupStep('annotation popup dismissal binding', () => bindAnnotationPopupDismissal(cancelAnnotation));
+        void initializeExternalKmlImport();
     } catch (error) {
         console.error('[startup] critical bootstrap failure', error);
         showToast('Startup Issue', 'Some tools failed to initialize.', 'warning', 3500);

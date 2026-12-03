@@ -227,6 +227,10 @@ npm run build
 npm run preview
 ```
 
+### External KML Integration
+
+The opt-in Express API accepts external KML submissions and issues reusable import links that expire after 15 minutes by default. Map Composer loads the KML and zooms to the new layer when opened through one of these links. See the API contract, examples, and private HTTP training configuration in the [External KML Import guide](EXTERNAL_KML_IMPORT.md).
+
 ---
 
 ## Project Structure

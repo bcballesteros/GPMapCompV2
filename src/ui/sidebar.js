@@ -209,6 +209,13 @@ export function openAttributeTable() {
         return;
     }
 
+    // This table renders a cell for every row and column, including missing values.
+    if (record.sourceFormat === 'external-kml' && rowsData.length * keys.length > 100_000) {
+        showToast('Attribute Table Too Large',
+            'This external KML layer exceeds the 100,000-cell display limit.', 'warning');
+        return;
+    }
+
     const rows = rowsData.map((row, index) => {
         const rowBackground = index % 2 === 0 ? 'white' : 'var(--gray-50)';
         const cells = keys.map((key) => {

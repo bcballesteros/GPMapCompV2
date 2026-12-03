@@ -22,9 +22,12 @@ export async function readGeoJSON(file) {
 }
 
 export async function readKml(file) {
-    const text = await file.text();
-    const format = new ol.format.KML();
-    const features = format.readFeatures(text, {
+    return parseKml(await file.text());
+}
+
+function parseKml(source, options) {
+    const format = new ol.format.KML(options);
+    const features = format.readFeatures(source, {
         dataProjection: 'EPSG:4326',
         featureProjection: 'EPSG:3857'
     });
@@ -33,6 +36,14 @@ export async function readKml(file) {
         dataProjection: 'EPSG:4326',
         featureProjection: 'EPSG:3857'
     });
+}
+
+export function parseExternalKmlDataset(source) {
+    return prepareKmlDataset(parseKml(source, { extractStyles: false }));
+}
+
+function prepareKmlDataset(raw) {
+    return prepareVectorDataset(normalizeGeojson(raw), { sourceCrs: 'EPSG:4326', sourceCrsDetected: true });
 }
 
 function uniqueValues(values) {
@@ -276,9 +287,7 @@ export async function parseUploadFile(layerData) {
     case 'geojson':
         return parseGeoJSONDataset(await readGeoJSON(layerData.file));
     case 'kml':
-        raw = await readKml(layerData.file);
-        sourceCrsMetadata = { sourceCrs: 'EPSG:4326', sourceCrsDetected: true };
-        break;
+        return prepareKmlDataset(await readKml(layerData.file));
     case 'csv':
         raw = await readCsv(layerData.file);
         sourceCrsMetadata = { sourceCrs: 'EPSG:4326', sourceCrsDetected: true };

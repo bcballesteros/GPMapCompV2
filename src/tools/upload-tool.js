@@ -220,7 +220,7 @@ async function inspectRasterSelection(selection, remoteUrl) {
     }
 }
 
-async function submitGeoTiff(selection, layerName) {
+async function submitGeoTiff(selection, requestedLayerName) {
     if (!selection.dataset || selection.pending) return;
     const { dataset } = selection;
     if (!canShowRasterLayer()) {
@@ -242,6 +242,7 @@ async function submitGeoTiff(selection, layerName) {
         }
         selection.controller.signal.throwIfAborted();
         if (rasterSelection !== selection || !document.getElementById('uploadModal').classList.contains('visible')) return;
+        const layerName = makeUniqueLayerName(requestedLayerName);
         const record = addRasterLayer(layerName, layer, dataset);
         layer.getSource().on('tileloaderror', event => {
             const error = event.error || event.tile?.getError?.();
@@ -529,9 +530,9 @@ export async function submitUpload() {
 
     const enteredLayerName = document.getElementById('layerName').value.trim();
     const defaultName = currentLayerData.type === remoteCogType ? 'Remote COG' : formatLayerNameFromFileName(currentLayerData.file?.name);
-    const layerName = makeUniqueLayerName(enteredLayerName || defaultName || DEFAULT_LAYER_NAME);
+    const requestedLayerName = enteredLayerName || defaultName || DEFAULT_LAYER_NAME;
     if (isRasterType(currentLayerData.type)) {
-        await submitGeoTiff(currentLayerData, layerName);
+        await submitGeoTiff(currentLayerData, requestedLayerName);
         return;
     }
     const layerColor = document.getElementById('layerColor').value || DEFAULT_LAYER_COLOR;
@@ -588,19 +589,15 @@ export async function submitUpload() {
             return;
         }
 
-        const { geojson, features, sourceCrs, sourceCrsDetected } =
-            currentLayerData.vectorDataset ?? await parseUploadFile(currentLayerData);
+        const dataset = currentLayerData.vectorDataset ?? await parseUploadFile(currentLayerData);
+        const { features } = dataset;
         if (features.length === 0) {
             showToast('No Features Found', 'The selected file did not contain any usable features.', 'warning');
             return;
         }
 
-        const record = addVectorLayer(layerName, layerColor, geojson, features, {
-            sourceCrs,
-            sourceCrsDetected
-        });
-        fitLayerToView(record.source);
-        addLayerItem(layerName, layerColor, features.length);
+        const layerName = makeUniqueLayerName(requestedLayerName);
+        registerUploadedVector(dataset, layerName, layerColor);
 
         closeModal('uploadModal');
         document.getElementById('layerName').value = '';
@@ -619,6 +616,27 @@ export async function submitUpload() {
         showToast('Upload Failed', error.message || 'The file could not be loaded.', 'error');
     } finally {
         setUploadBusyState(false);
+    }
+}
+
+export function registerExternalKmlLayer(dataset, filename) {
+    const name = makeUniqueLayerName(formatLayerNameFromFileName(filename));
+    registerUploadedVector(dataset, name, DEFAULT_LAYER_COLOR, 'external-kml');
+}
+
+function registerUploadedVector({ geojson, features, sourceCrs, sourceCrsDetected }, name, color, sourceFormat) {
+    const previousName = getState().currentLayerName;
+    const record = addVectorLayer(name, color, geojson, features, { sourceCrs, sourceCrsDetected, sourceFormat });
+    try {
+        addLayerItem(name, color, features.length);
+        fitLayerToView(record.source);
+    } catch (error) {
+        removeLayerItem(name);
+        const previousItem = [...document.querySelectorAll('.layer-item')]
+            .find(item => item.dataset.layerName === previousName);
+        if (previousItem) selectLayer(previousItem);
+        else setCurrentLayerName(previousName);
+        throw error;
     }
 }
 

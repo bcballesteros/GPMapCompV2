@@ -18,7 +18,9 @@ function cleanupRecentToasts() {
 }
 
 function removeToast(toast, immediate = false) {
-    if (!toast || toast.dataset.removing === 'true') {
+    if (!toast) return;
+    if (toast.dataset.removing === 'true') {
+        if (immediate) toast.remove();
         return;
     }
 
@@ -71,13 +73,14 @@ export function showToast(title, message = '', type = 'info', duration) {
     }
 
     const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
+    toast.className = `toast ${type === 'loading' ? 'info' : type}`;
     toast.dataset.toastKey = toastKey;
 
     const icons = {
         success: '<i class="fas fa-check-circle"></i>',
         error: '<i class="fas fa-exclamation-circle"></i>',
         info: '<i class="fas fa-info-circle"></i>',
+        loading: '<i class="fas fa-spinner fa-spin"></i>',
         warning: '<i class="fas fa-exclamation-triangle"></i>'
     };
 
@@ -94,4 +97,8 @@ export function showToast(title, message = '', type = 'info', duration) {
     recentToasts.set(toastKey, Date.now());
     scheduleToastRemoval(toast, effectiveDuration);
     return toast;
+}
+
+export function dismissToast(toast) {
+    removeToast(toast, true);
 }
