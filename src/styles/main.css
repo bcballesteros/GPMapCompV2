@@ -4987,6 +4987,11 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     opacity: 0;
 }
 
+.export-preview-placeholder[data-state="error"] {
+    padding: var(--spacing-3);
+    color: var(--gray-700);
+}
+
 .export-format-group {
     display: grid;
     grid-template-columns: 1fr;
@@ -5003,6 +5008,51 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     margin-bottom: 0;
     color: var(--gray-700);
     letter-spacing: 0.35px;
+}
+
+.output-map-elements {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.output-map-elements legend {
+    margin: 0;
+    padding: 0;
+    color: var(--gray-700);
+}
+
+.output-map-element-options {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--spacing-4);
+}
+
+.output-map-element-options label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    min-height: 32px;
+    color: var(--gray-700);
+    font-size: var(--font-size-base);
+    cursor: pointer;
+}
+
+.output-map-element-options input {
+    inline-size: 16px;
+    block-size: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.output-map-element-options input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+    .output-map-element-options label { min-height: 44px; }
 }
 
 .export-format-selector {

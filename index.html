@@ -834,7 +834,7 @@
                     <div class="export-section-heading" id="exportPreviewHeading">Map Preview</div>
                     <div id="mapPreviewContainer" class="export-preview-shell export-preview-shell-centered">
                         <div id="mapPreviewMap" class="export-preview-map" aria-label="Map preview"></div>
-                        <div id="mapPreviewPlaceholder" class="export-preview-placeholder">
+                        <div id="mapPreviewPlaceholder" class="export-preview-placeholder" role="status">
                             <div style="font-size: 36px; margin-bottom: var(--spacing-3);"><i class="fas fa-map"></i></div>
                             <div style="font-size: 13px; font-weight: 700;">Map Preview</div>
                         </div>
@@ -861,6 +861,14 @@
                         <div class="export-format-helper" id="exportFormatHelper">Lossless image format suitable for maps and presentations.</div>
                     </div>
 
+                    <fieldset class="output-map-elements" id="exportMapElements">
+                        <legend class="form-label">Map Elements</legend>
+                        <div class="output-map-element-options">
+                            <label><input type="checkbox" name="includeNorthArrow" checked> Include North Arrow</label>
+                            <label><input type="checkbox" name="includeScaleBar" checked> Include Scale Bar</label>
+                        </div>
+                    </fieldset>
+
                     <div class="disclaimer-box export-disclaimer">
                         <i class="fas fa-info-circle"></i> Uploaded datasets are processed temporarily and may not be permanently stored.
                     </div>
@@ -886,12 +894,19 @@
                     <div class="export-section-heading" id="sharePreviewHeading">Map Preview</div>
                     <div id="sharePreviewContainer" class="export-preview-shell share-preview-shell">
                         <div id="sharePreviewMap" class="export-preview-map" aria-label="Map preview"></div>
-                        <div id="sharePreviewPlaceholder" class="export-preview-placeholder">
+                        <div id="sharePreviewPlaceholder" class="export-preview-placeholder" role="status">
                             <div style="font-size: 36px; margin-bottom: var(--spacing-3);"><i class="fas fa-map"></i></div>
                             <div style="font-size: 13px; font-weight: 700;">Map Preview</div>
                         </div>
                     </div>
                 </section>
+                <fieldset class="output-map-elements" id="shareMapElements">
+                    <legend class="form-label">Map Elements</legend>
+                    <div class="output-map-element-options">
+                        <label><input type="checkbox" name="includeNorthArrow" checked> Include North Arrow</label>
+                        <label><input type="checkbox" name="includeScaleBar" checked> Include Scale Bar</label>
+                    </div>
+                </fieldset>
                 <div class="share-controls-grid">
                     <div class="form-group share-recipient-group">
                         <label class="form-label" for="recipientEmail">Recipient Emails</label>

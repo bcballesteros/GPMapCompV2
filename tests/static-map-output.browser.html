@@ -70,7 +70,8 @@ async function runCase({ name, source = createBasemapSource('namria'), failures 
         } else if (download) {
             await downloadMap();
         } else {
-            try { output = await generateMapOutput(format); } catch (caught) { error = caught; }
+            // Leave the lower-left map pixels exposed for the tile coverage assertion.
+            try { output = await generateMapOutput(format, { includeScaleBar: false }); } catch (caught) { error = caught; }
             check(Boolean(error) === persistent, `Unexpected output result: ${error?.message}`);
         }
         const captures = window.__GP_PREVIEW_DEBUG__.filter(entry => entry.event === 'static-output:capture');

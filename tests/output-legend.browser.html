@@ -252,12 +252,15 @@ window.resolveFixture(async () => {
         const continuationHeadings=longLayout.columns.map(column=>column.filter(row=>row.type==='heading').map(row=>row.lines.join(' ')));
         check(continuationHeadings[0].filter(name=>name==='Polygon').length===1&&continuationHeadings.slice(1).every(column=>!column.includes('Polygon')),'Three-column continuation fragments do not repeat the layer heading');
         check(longLayout.columns.slice(1).every(column=>column[0]?.type==='entry'&&column[0].y===76),'Continuation columns begin with entries and reserve no heading space');
+        const hasMapScale=canvas=>ink(canvas.getContext('2d'),32,1868,384,8,p=>p[0]<75&&p[1]<85&&p[2]<95)>100;
         const longOutput=await renderMapToCanvas();await verifyCanvas(longOutput,longGroups);window.legendLongReviewCanvas=longOutput;
+        check(hasMapScale(longOutput),'Scale bar stays at the bottom of the map when the legend adds height');
         const longHashes=new Map();
         for(const format of ['png','jpeg','pdf']) {
             const output=await generateMapOutput(format),decoded=await decodeOutput(output.blob,format);
             longHashes.set(format,await digest(output.blob));
             await verifyCanvas(decoded,longGroups);
+            check(hasMapScale(decoded),`${format} includes the scale bar inside the map rectangle`);
             const pixel=decoded.getContext('2d').getImageData(10,2000,1,1).data;
             check(pixel[0]>250&&pixel[1]>250&&pixel[2]>250&&pixel[3]===255,'Extra height below map is opaque white, without preview gray margins');
             decoded.width=decoded.height=0;
@@ -280,6 +283,7 @@ window.resolveFixture(async () => {
         for(const selector of ['#mapPreviewMap canvas','#sharePreviewMap canvas']) {
             const preview=document.querySelector(selector);
             check(preview.width===longLayout.width&&preview.height===longLayout.height,'Long preview retains full bitmap dimensions');
+            check(hasMapScale(preview),'Long preview keeps the scale bar at the map baseline');
             check(preview.style.objectFit==='contain'&&preview.style.maxHeight==='100%','Preview fits without changing raster geometry');
             const rect=preview.getBoundingClientRect(),parent=preview.parentElement.getBoundingClientRect();
             check(rect.width<=parent.width+0.5&&rect.height<=parent.height+0.5,'Styled preview shows complete image inside container');

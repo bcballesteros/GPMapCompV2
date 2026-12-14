@@ -104,6 +104,51 @@ existing single-page raster PDF encoder and uses the full composed dimensions.
 **PDF continuation pages are not implemented**: PDF uses the same columns,
 additional height and explicit resource limits as PNG/JPEG.
 
+## Output map elements
+
+Export and Share each have a **Map Elements** group with **Include North Arrow**
+and **Include Scale Bar** selected by default. Each dialog keeps its choices
+until the page reloads. Interactive Map Settings control the live workspace.
+The compact and expanded previews, downloaded PNG/JPEG/PDF, and shared files
+use the same composition. The north arrow retains its upper-right position
+and rotation. The horizontal scale bar is drawn inside the lower-left map
+rectangle, with the legend to the right and the footer below. It scales with
+the image and represents local horizontal distance at its baseline.
+
+The compositor copies the final detached OpenLayers frame's viewport size,
+projection and pixel-to-coordinate transform before disposal. This includes
+the synchronous frame captured for GeoTIFF. The scale bar maps its endpoints
+from composition pixels to viewport pixels and then to WGS 84. Proj4js's
+ellipsoidal azimuthal equidistant projection, centered at the left endpoint,
+provides the inverse geodesic distance. The traditional black-and-white bar
+has start, nominal midpoint and endpoint labels. The midpoint value is half the
+nominal distance in the total label's unit scale; the endpoint includes the
+unit. Its measured ground position stays within the midpoint tolerance. Total
+distances use metres or kilometres in steps of 1, 2 or 5 times
+a power of ten. The renderer chooses the nearest whole-pixel width and checks
+the measured distance against the label. Labels are centered over the start,
+midpoint and endpoint ticks, with text-bound spacing and a white backing that
+extends beyond both ends of the bar. If the labels do not fit, the renderer
+tries a longer calibrated interval while retaining the same distance checks.
+
+The endpoint tolerance is **1% of the label**, including rounding at native
+output resolution. The bar is at least 60 native pixels wide and each of
+four baseline quarters must be within 2% of one quarter of the endpoint
+distance. The longest supported label is 1,000 km. An antimeridian crossing
+can be measured inside a single world. Repeated worlds, near-pole or invalid
+coordinates, and bars that cannot fit or meet those checks prompt the user to
+adjust the view or clear **Include Scale Bar** before generating output.
+
+`node --test tests/output-scale-bar.test.js` compares seven baseline distances
+with PROJ's WGS 84 `geod_inverse` reference. Cases cover Web Mercator, WGS 84
+geographic and UTM coordinates, opposite rotation signs, portrait and
+landscape pixel geometry, a broad view and an antimeridian crossing. It also
+checks midpoint labels against WGS 84 reference distances for representative
+20 m through 100 km bars. The largest observed total-label error was 0.511%
+for the 1,000 km case.
+`TEST_MAP_ELEMENTS_BROWSER=1` enables `tests/output-map-elements.browser.test.js`.
+Set `MAP_ELEMENTS_SCREENSHOT_DIR` to capture the browser and composition images.
+
 ## Previews and asynchronous behavior
 
 Both existing preview containers display the complete output canvas, fitted
