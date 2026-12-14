@@ -10,7 +10,7 @@ const sectionHelp = {
     drawing: help('Drawing Tools', 'Choose Point, Line, Polygon, or Freehand. Turn off the drawing tool to select a finished drawing.'),
     annotation: help('Annotation Tools', 'Choose Add Text Annotation and click its map location. Use Show Text Annotations to control all map notes.'),
     saving: help('Feature Saving', 'Save annotations, drawings, and measurements to a GPMapCompV2 JSON file, or use Load Features to add them back to the map.'),
-    advanced: help('Advanced Layers', 'Connect a WMS service or browse the Geoportal Philippines catalog.')
+    advanced: help('Other Data Sources', 'Add WMS, Geoportal and raster layers.')
 };
 
 const controlHelp = {
@@ -46,7 +46,7 @@ const importHelp = {
     shapefile: help('Import a Shapefile', 'Choose a ZIP containing the Shapefile and its companion files, then choose Upload.'),
     geojson: help('Import GeoJSON', 'Choose a .geojson or .json file with vector features, then choose Upload.'),
     kml: help('Import KML', 'Choose a .kml file with map features, then choose Upload.'),
-    csv: help('Import CSV points', 'Choose a CSV with latitude and longitude columns, then choose Upload to plot the coordinates.'),
+    csv: help('Import CSV points', 'Use supported latitude and longitude columns with WGS 84 (EPSG:4326) decimal degrees. Rows with empty, non-numeric, or out-of-range coordinates are skipped and reported; a file with no valid coordinates cannot be imported.'),
     geopackage: help('Import a vector GeoPackage', 'Choose a .gpkg file to list the vector feature tables available to import.'),
     geotiff: help('Import a local GeoTIFF', 'Choose a north-up 8-bit GeoTIFF or local COG with an embedded CRS. After validation, choose Upload.'),
     'remote-cog': help('Add a remote COG', 'Enter a direct HTTPS URL and choose Check URL. After validation, choose Add Layer.')
@@ -290,7 +290,7 @@ export function initializeSmartHelp(map) {
     });
 
     const search = byId('locationSearchForm');
-    const searchHelp = help('Search for a location', 'Enter a place name and submit to find it on the map.');
+    const searchHelp = help('Search for a place or coordinates', 'Enter a place name to search, or coordinates as latitude, longitude in WGS 84 decimal degrees (for example, 14.5995, 120.9842). Latitude must be -90 to 90 and longitude -180 to 180; the map projection also limits supported latitude. Coordinate pairs go directly to the map without geocoding.');
     search.addEventListener('input', () => {
         if (!recent?.search) use('control', { content: searchHelp, search: true });
     });

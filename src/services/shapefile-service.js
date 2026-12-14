@@ -177,14 +177,14 @@ export async function readCsv(file) {
     const text = await file.text();
     const lines = text
         .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
+        .map((line, index) => ({ line: line.trim(), number: index + 1 }))
+        .filter(({ line }) => line);
 
     if (lines.length < 2) {
         throw new Error('CSV must include a header row and at least one data row');
     }
 
-    const headers = parseCsvLine(lines[0]);
+    const headers = parseCsvLine(lines[0].line);
     const latitudeHeader = getCoordinateHeader(headers, ['latitude', 'lat', 'y', 'ycoord', 'y_coord']);
     const longitudeHeader = getCoordinateHeader(headers, ['longitude', 'lon', 'lng', 'long', 'x', 'xcoord', 'x_coord']);
 
@@ -194,12 +194,22 @@ export async function readCsv(file) {
 
     const latitudeIndex = headers.indexOf(latitudeHeader);
     const longitudeIndex = headers.indexOf(longitudeHeader);
-    const features = lines.slice(1).flatMap((line) => {
+    const invalidRows = [];
+    const decimalDegrees = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+    const features = lines.slice(1).flatMap(({ line, number }) => {
         const values = parseCsvLine(line);
-        const latitude = Number(values[latitudeIndex]);
-        const longitude = Number(values[longitudeIndex]);
+        const latitudeText = values[latitudeIndex]?.trim() ?? '';
+        const longitudeText = values[longitudeIndex]?.trim() ?? '';
+        const latitude = decimalDegrees.test(latitudeText) ? Number(latitudeText) : NaN;
+        const longitude = decimalDegrees.test(longitudeText) ? Number(longitudeText) : NaN;
 
-        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        let reason = '';
+        if (!latitudeText || !longitudeText) reason = 'empty latitude or longitude';
+        else if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) reason = 'non-numeric latitude or longitude';
+        else if (latitude < -90 || latitude > 90) reason = 'latitude outside -90 to 90';
+        else if (longitude < -180 || longitude > 180) reason = 'longitude outside -180 to 180';
+        if (reason) {
+            invalidRows.push({ row: number, reason });
             return [];
         }
 
@@ -218,9 +228,17 @@ export async function readCsv(file) {
         }];
     });
 
+    if (!features.length) {
+        const rowDetails = invalidRows.map(({ row, reason }) => `row ${row}: ${reason}`).join('; ');
+        const error = new Error(`CSV contains no valid coordinates. Check that latitude and longitude are numeric WGS 84 decimal degrees within their valid ranges.${rowDetails ? ` Invalid ${rowDetails}.` : ''}`);
+        error.invalidRows = invalidRows;
+        throw error;
+    }
+
     return {
         type: 'FeatureCollection',
-        features
+        features,
+        invalidRows
     };
 }
 
@@ -291,7 +309,7 @@ export async function parseUploadFile(layerData) {
     case 'csv':
         raw = await readCsv(layerData.file);
         sourceCrsMetadata = { sourceCrs: 'EPSG:4326', sourceCrsDetected: true };
-        break;
+        return { ...prepareVectorDataset(raw, sourceCrsMetadata), invalidRows: raw.invalidRows };
     default:
         throw new Error(`Unsupported upload type: ${layerData.type}`);
     }

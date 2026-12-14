@@ -296,6 +296,7 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
 }
 
 .location-search-field {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -308,6 +309,52 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     background: var(--nav-control-bg);
     box-shadow: none;
     transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.location-search-coordinate-tooltip {
+    position: absolute;
+    z-index: 1000;
+    top: calc(100% + 8px);
+    left: 0;
+    width: max-content;
+    max-width: min(280px, calc(100vw - 24px));
+    padding: 8px 10px;
+    border: 1px solid rgba(203, 213, 225, 0.55);
+    border-radius: 6px;
+    background: #f7fafc;
+    color: #1e293b;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+    white-space: normal;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+}
+
+.location-search-field:focus-within .location-search-coordinate-tooltip,
+.location-search-field:hover .location-search-coordinate-tooltip {
+    visibility: visible;
+    opacity: 1;
+}
+
+.csv-coordinate-guidance {
+    display: grid;
+    gap: 2px;
+    margin: 0 0 10px;
+    padding: 7px 9px;
+    border: 1px solid var(--smart-help-border);
+    border-radius: 5px;
+    background: var(--smart-help-surface);
+    color: var(--smart-help-secondary);
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+}
+
+.csv-coordinate-guidance strong {
+    color: var(--smart-help-primary);
+    font-weight: 600;
 }
 
 .location-search-field:focus-within {

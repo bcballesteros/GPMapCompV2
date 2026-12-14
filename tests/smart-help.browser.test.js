@@ -291,7 +291,8 @@ test('Smart Help follows real layer, map tool, selection, and dialog transitions
             input.value = 'Fixture location';
             input.dispatchEvent(new Event('input', { bubbles: true }));
         })()`);
-        await expectHelp(/Search for a location/);
+        await expectHelp(/Search for a place or coordinates/);
+        assert.match(await evaluate("document.querySelector('#smartHelpSecondary').textContent"), /WGS 84 decimal degrees.*14\.5995, 120\.9842/);
         await click('.location-search-submit');
         await expectHelp(/Location found/);
         await click('#locationSearchClear');
@@ -330,6 +331,8 @@ test('Smart Help follows real layer, map tool, selection, and dialog transitions
             } else if (id === 'uploadModal') {
                 await evaluate(`const type = document.querySelector('#dataTypeSelect'); type.value = 'csv'; type.dispatchEvent(new Event('change', { bubbles: true }));`);
                 await expectHelp(/Import CSV points/);
+                assert.match(await evaluate("document.querySelector('#smartHelpSecondary').textContent"), /WGS 84 \(EPSG:4326\).*skipped and reported/);
+                assert.match(await evaluate("document.querySelector('.csv-coordinate-guidance').textContent"), /Coordinate requirements.*WGS 84.*Latitude 14\.5995, Longitude 120\.9842/s);
                 await click('#wmsTab');
                 await expectHelp(/Connect a WMS service/);
                 await evaluate("document.querySelector('#wmsTab').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))");
@@ -339,6 +342,10 @@ test('Smart Help follows real layer, map tool, selection, and dialog transitions
             await waitFor(`() => !document.getElementById('${id}').classList.contains('active')`);
             await expectHelp(/Polygon layer selected/);
         }
+        await click('.advanced-layers-section .tool-section-header');
+        await expectHelp(/Other Data Sources/);
+        assert.match(await evaluate("document.querySelector('#smartHelpSecondary').textContent"), /WMS, Geoportal and raster layers/);
+        await click('.advanced-layers-section .tool-section-header');
         await evaluate("['Polygon A', 'Point C', 'WMS D', 'Geoportal E'].forEach(removeLayerItem)");
         await expectHelp(/Start with a dataset/);
         assert.deepEqual(await evaluate('window.smartHelpPlacementViolations'), []);

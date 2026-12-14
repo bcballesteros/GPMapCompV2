@@ -13,7 +13,6 @@ export function initializeResponsiveWorkspace() {
     const canvas = document.querySelector('.canvas-area');
     const toasts = document.getElementById('toastContainer');
     const search = document.getElementById('locationSearchInput');
-    const desktopPlaceholder = search.placeholder;
     const backdrop = document.querySelector('.drawer-backdrop');
     const annotation = document.getElementById('annotationPopup');
     const drawers = [...navbar.querySelectorAll('.drawer-trigger')].map(trigger => {
@@ -76,7 +75,7 @@ export function initializeResponsiveWorkspace() {
         const focused = document.activeElement;
         const fromDrawer = openDrawer;
         const fromHiddenPanel = drawers.find(({ panel }) => panel.contains(focused));
-        search.placeholder = layout.matches ? 'Search' : desktopPlaceholder;
+        search.placeholder = 'Search place or lat, lon';
         if (layout.matches) {
             dismissLayerPanelOverlays();
             for (const { panel } of drawers) dismissColorPickerWithin(panel);

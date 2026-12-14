@@ -173,8 +173,22 @@ test('GeoJSON WGS84 and explicitly declared supported CRS normalize correctly; u
     assert.deepEqual(parsed.geojson.features[0].geometry, point);
     const csv = await parseUploadFile({ type: 'csv', file: new File(['name,latitude,longitude\nManila,14,121'], 'normal.csv') });
     assert.deepEqual(csv.geojson.features[0].geometry, point);
+    assert.equal(csv.geojson.features[0].properties.name, 'Manila');
+    assert.deepEqual(csv.invalidRows, []);
     const shapefile = await parseUploadFile({ type: 'shapefile', file: new File([makePointShapefileZip()], 'point.zip') });
     assert.deepEqual(shapefile.geojson.features[0].geometry, point);
+});
+
+test('CSV keeps supported coordinate aliases and attributes while rejecting invalid and empty coordinates by row', async () => {
+    const mixed = await parseUploadFile({ type: 'csv', file: new File([
+        'id,Y_COORD,X_COORD,note\na,14,121,kept\nb,,122,empty\nc,91,123,latitude\nd,15,181,longitude\ne,nope,120,text\nf,0x10,120,not decimal degrees'
+    ], 'mixed.csv') });
+    assert.equal(mixed.geojson.features.length, 1);
+    assert.deepEqual(mixed.geojson.features[0].geometry.coordinates, [121, 14]);
+    assert.deepEqual(mixed.geojson.features[0].properties, { id: 'a', Y_COORD: '14', X_COORD: '121', note: 'kept' });
+    assert.deepEqual(mixed.invalidRows.map(({ row }) => row), [3, 4, 5, 6, 7]);
+    await assert.rejects(parseUploadFile({ type: 'csv', file: new File(['lat,lon\n,121\n14,'], 'empty.csv') }), /no valid coordinates.*row 2: empty latitude or longitude.*row 3: empty latitude or longitude/i);
+    await assert.rejects(parseUploadFile({ type: 'csv', file: new File(['lat,lon\n91,181'], 'out-of-range.csv') }), /latitude outside -90 to 90/i);
 });
 
 test('supported file WKT transforms a custom CRS; unknown datum parameters are never guessed', () => {

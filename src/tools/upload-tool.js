@@ -607,7 +607,13 @@ export async function submitUpload() {
         clearKmlSelection();
         clearCsvSelection();
 
-        showToast('Layer Added', `"${layerName}" was added with ${features.length} feature${features.length === 1 ? '' : 's'}.`, 'success');
+        const skippedRows = dataset.invalidRows?.length ?? 0;
+        const skippedRowNumbers = dataset.invalidRows?.slice(0, 5).map(({ row }) => row).join(', ');
+        const additionalSkippedRows = skippedRows > 5 ? `, and ${skippedRows - 5} more` : '';
+        const rowFeedback = skippedRows
+            ? ` ${skippedRows} invalid row${skippedRows === 1 ? ' was' : 's were'} skipped (CSV rows ${skippedRowNumbers}${additionalSkippedRows}).`
+            : '';
+        showToast(skippedRows ? 'Layer Added with Skipped Rows' : 'Layer Added', `"${layerName}" was added with ${features.length} feature${features.length === 1 ? '' : 's'}.${rowFeedback}`, skippedRows ? 'warning' : 'success', 6000);
     } catch (error) {
         console.error('Error processing upload:', error);
         if (currentLayerData.type === 'geopackage') {

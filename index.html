@@ -186,10 +186,12 @@
                         type="text"
                         class="location-search-input"
                         aria-label="Search place or coordinates"
-                        placeholder="Search place or coordinates"
+                        aria-describedby="locationSearchCoordinateTooltip"
+                        placeholder="Search place or lat, lon"
                         autocomplete="off"
                         spellcheck="false"
                     >
+                    <span class="location-search-coordinate-tooltip" id="locationSearchCoordinateTooltip" role="tooltip">Example: 14.5995, 120.9842<br>Latitude, Longitude (WGS 84 decimal degrees)</span>
                     <button type="button" id="locationSearchClear" class="location-search-clear" aria-label="Clear location search" title="Clear search" hidden>
                         <i class="fas fa-times"></i>
                     </button>
@@ -548,13 +550,13 @@
                     </div>
                 </div>
 
-                <!-- Advanced Layers -->
+                <!-- Other Data Sources -->
                 <div class="tool-section-group advanced-layers-section" data-help-section="advanced">
                     <button type="button" class="tool-section-header" aria-expanded="false" onclick="toggleSection(this)">
                         <span class="tool-icon violet"><i class="fas fa-layer-group"></i></span>
                         <span class="tool-section-info">
-                            <span class="tool-section-title">Advanced Layers</span>
-                            <span class="tool-section-desc">Connect remote and raster data sources</span>
+                            <span class="tool-section-title">Other Data Sources</span>
+                            <span class="tool-section-desc">Add WMS, Geoportal and raster layers</span>
                         </span>
                         <span class="tool-section-chevron" aria-hidden="true">&rsaquo;</span>
                     </button>
@@ -723,6 +725,7 @@
 
                 <div id="csvSection" class="form-group" style="display: none;">
                     <div class="form-label">Select CSV File</div>
+                    <div class="csv-coordinate-guidance"><strong>Coordinate requirements</strong><span>Use WGS 84 (EPSG:4326) latitude and longitude in decimal degrees.</span><span>Example: Latitude 14.5995, Longitude 120.9842</span></div>
                     <div class="upload-area" onclick="document.getElementById('csvInput').click()">
                         <div class="upload-icon"><i class="fas fa-file-csv"></i></div>
                         <div class="upload-text">Click to upload CSV with latitude and longitude columns</div>

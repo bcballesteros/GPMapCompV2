@@ -41,6 +41,30 @@ const SEARCH_MARKER_LAYER = new ol.layer.Vector({
 let activeSearchController = null;
 let lastSearchResult = null;
 
+function parseCoordinateQuery(query) {
+    if (!query.includes(',')) return { isCoordinateQuery: false };
+    const parts = query.split(',').map(value => value.trim());
+    const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+    const coordinateLike = value => /^[+-]?(?:\d|\.)/.test(value);
+    if (parts.length === 2 && !parts.some(coordinateLike)) return { isCoordinateQuery: false };
+    if (parts.length !== 2) return { isCoordinateQuery: true, error: 'Enter coordinates as latitude, longitude, for example 14.5995, 120.9842.' };
+    const [latitudeText, longitudeText] = parts;
+    if (!latitudeText || !longitudeText || !decimal.test(latitudeText) || !decimal.test(longitudeText)) {
+        return { isCoordinateQuery: true, error: 'Coordinates must be decimal degrees in latitude, longitude order (WGS 84). Example: 14.5995, 120.9842.' };
+    }
+    const latitude = Number(latitudeText);
+    const longitude = Number(longitudeText);
+    if (latitude < -90 || latitude > 90) return { isCoordinateQuery: true, error: 'Latitude must be between -90 and 90 degrees.' };
+    if (longitude < -180 || longitude > 180) return { isCoordinateQuery: true, error: 'Longitude must be between -180 and 180 degrees.' };
+    const projection = getMap()?.getView()?.getProjection();
+    const projectionExtent = projection?.getExtent();
+    const maxLatitude = projectionExtent
+        ? ol.proj.transform([0, projectionExtent[3]], projection, 'EPSG:4326')[1]
+        : 85.0511287798066;
+    if (Math.abs(latitude) > maxLatitude) return { isCoordinateQuery: true, error: `Latitude must be within the map projection's supported extent (about ${maxLatitude.toFixed(4)} degrees).` };
+    return { isCoordinateQuery: true, coordinates: [longitude, latitude] };
+}
+
 function ensureSearchLayer(map) {
     const layers = map.getLayers().getArray();
     if (!layers.includes(SEARCH_MARKER_LAYER)) {
@@ -59,8 +83,9 @@ function clearSearchMarker({ resetState = true } = {}) {
 function setSearchMarker([longitude, latitude], label) {
     clearSearchMarker({ resetState: false });
 
+    const projection = getMap()?.getView()?.getProjection();
     const feature = new ol.Feature({
-        geometry: new ol.geom.Point(ol.proj.fromLonLat([longitude, latitude])),
+        geometry: new ol.geom.Point(ol.proj.transform([longitude, latitude], 'EPSG:4326', projection)),
         name: label
     });
     SEARCH_MARKER_SOURCE.addFeature(feature);
@@ -129,7 +154,7 @@ function zoomToSearchResult(result) {
     }
 
     view.animate({
-        center: ol.proj.fromLonLat([result.lon, result.lat]),
+        center: ol.proj.transform([result.lon, result.lat], 'EPSG:4326', view.getProjection()),
         zoom: Math.max(view.getZoom() ?? 6, 14),
         duration: 700
     });
@@ -149,6 +174,9 @@ function syncClearButtonVisibility(input, clearButton) {
 }
 
 function clearSearchInput(input, clearButton) {
+    activeSearchController?.abort();
+    activeSearchController = null;
+    setSearchingState(input.closest('form'), false);
     input.value = '';
     clearSearchMarker();
     syncClearButtonVisibility(input, clearButton);
@@ -167,18 +195,38 @@ async function handleLocationSearch(event) {
 
     const query = input.value.trim();
     if (!query) {
+        activeSearchController?.abort();
+        activeSearchController = null;
+        setSearchingState(form, false);
         clearSearchMarker();
         input.focus();
         return;
     }
 
     activeSearchController?.abort();
+    activeSearchController = null;
+    setSearchingState(form, false);
+    const coordinateQuery = parseCoordinateQuery(query);
+    if (coordinateQuery.isCoordinateQuery) {
+        if (coordinateQuery.error) {
+            showToast('Invalid Coordinates', coordinateQuery.error, 'error', 4000);
+            return;
+        }
+        const [longitude, latitude] = coordinateQuery.coordinates;
+        const result = { lon: longitude, lat: latitude, displayName: `${latitude}, ${longitude}`, query, boundingbox: null };
+        lastSearchResult = result;
+        setCurrentSearchResult(result);
+        setSearchMarker([longitude, latitude], result.displayName);
+        zoomToSearchResult(result);
+        return;
+    }
     const controller = new AbortController();
     activeSearchController = controller;
     setSearchingState(form, true);
 
     try {
         const results = await searchLocations(query, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         const [bestResult] = results;
 
         if (!bestResult) {
