@@ -9,7 +9,7 @@ const sectionHelp = {
     measurement: help('Measurement Tools', 'Choose Measure Distance or Measure Area, add vertices, then double-click to finish.'),
     drawing: help('Drawing Tools', 'Choose Point, Line, Polygon, or Freehand. Turn off the drawing tool to select a finished drawing.'),
     annotation: help('Annotation Tools', 'Choose Add Text Annotation and click its map location. Use Show Text Annotations to control all map notes.'),
-    saving: help('Feature Saving', 'Save annotations, drawings, and measurements to a GPMapCompV2 JSON file, or use Load Features to add them back to the map.'),
+    saving: help('Feature Saving', 'Save selected annotations, drawings, and measurements as GeoJSON. Use Load Features to add them back as editable features.'),
     advanced: help('Other Data Sources', 'Add WMS, Geoportal and raster layers.')
 };
 
@@ -45,7 +45,7 @@ const controlHelp = {
 
 const importHelp = {
     shapefile: help('Import a Shapefile', 'Choose a ZIP containing the Shapefile and its companion files, then choose Upload.'),
-    geojson: help('Import GeoJSON', 'Choose a .geojson or .json file with vector features, then choose Upload.'),
+    geojson: help('Import GeoJSON', 'Choose a .geojson or .json file, then select Upload. Map Composer feature saves return as editable features.'),
     kml: help('Import KML', 'Choose a .kml file with map features, then choose Upload.'),
     csv: help('Import CSV points', 'Use supported latitude and longitude columns with WGS 84 (EPSG:4326) decimal degrees. Rows with empty, non-numeric, or out-of-range coordinates are skipped and reported; a file with no valid coordinates cannot be imported.'),
     geopackage: help('Import a vector GeoPackage', 'Choose a .gpkg file to list the vector feature tables available to import.'),
@@ -134,7 +134,7 @@ function modalHelp(id, step) {
         return help(`Share map · ${byId('shareFormat').value.toUpperCase()}`, 'Choose a format, add recipient emails, review the preview, then choose Send. Each recipient receives an individual link.');
     }
     if (id === 'attributesModal') return help('Browse layer attributes', 'Type in Search records to filter rows by attribute value.');
-    if (id === 'featureSaveModal') return help('Save map features', 'Choose which features to include and save a local JSON file. Use Load Features to add them back later.');
+    if (id === 'featureSaveModal') return help('Save map features', 'Select features and edit the file name before saving. Compatible with Map Composer and other GIS applications.');
     if (id === 'confirmationModal') return help('Confirm the action', 'Review what will be removed. Choose Cancel to keep it, or confirm to proceed.');
     return null;
 }

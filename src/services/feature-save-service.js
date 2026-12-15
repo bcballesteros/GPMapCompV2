@@ -1,12 +1,14 @@
+import { wrapX } from 'ol/extent.js';
 import ol from '../lib/ol.js';
 import { getMap } from '../state/store.js';
 import { getFeatureSavingCollections, restoreFeatureSavingCollections } from '../tools/annotation-tool.js';
 import { fitFeaturesToView } from '../map/layer-manager.js';
 
-export const FEATURE_SAVE_FORMAT = 'GPMapCompV2.FeatureSave';
-export const FEATURE_SAVE_APPLICATION = 'GPMapCompV2';
-export const FEATURE_SAVE_SCHEMA_VERSION = 1;
-export const FEATURE_SAVE_GEOMETRY_PROJECTION = 'EPSG:4326';
+const LEGACY_FORMAT = 'GPMapCompV2.FeatureSave';
+const GEOJSON_METADATA = 'gpmapcomp';
+const SCHEMA_VERSION = 1;
+const GEOMETRY_PROJECTION = 'EPSG:4326';
+const SAVE_EXTENSION = '.geojson';
 
 const DRAWING_GEOMETRIES = {
     point: 'Point',
@@ -42,9 +44,25 @@ function getMapProjectionCode() {
 }
 
 function geometryToGeoJson(geometry) {
+    const projection = ol.proj.get(getMapProjectionCode());
+    const extent = geometry.getExtent();
+    // Shift repeated world copies as a unit to preserve the geometry's shape.
+    const wrapped = wrapX(extent.slice(), projection);
+    if (projection.canWrapX()) {
+        const world = projection.getExtent();
+        if (wrapped[0] < world[0] - 1e-7 || wrapped[2] > world[2] + 1e-7) {
+            fail('Save features that cross the antimeridian as separate parts on each side.');
+        }
+    }
+    const offset = wrapped[0] - extent[0];
+    if (offset) {
+        geometry = geometry.clone();
+        geometry.translate(offset, 0);
+    }
     return new ol.format.GeoJSON().writeGeometryObject(geometry, {
-        dataProjection: FEATURE_SAVE_GEOMETRY_PROJECTION,
-        featureProjection: getMapProjectionCode()
+        dataProjection: GEOMETRY_PROJECTION,
+        featureProjection: projection,
+        rightHanded: true
     });
 }
 
@@ -58,9 +76,7 @@ function makeSavableItem(category, feature, type) {
 }
 
 /**
- * Lists individual items for a future save picker. `feature` is the live
- * OpenLayers feature; it is supplied for display/selection only, never placed
- * in the JSON save document.
+ * Lists selectable items with their live OpenLayers features.
  */
 export function getSavableFeatureItems() {
     const collections = getFeatureSavingCollections();
@@ -95,46 +111,35 @@ function selectedItemIds(selection) {
     return null;
 }
 
-function serializeAnnotation(item) {
-    const feature = item.feature;
-    return {
-        id: item.id,
-        type: 'text',
+function serializeFeature({ id, category, type, feature }) {
+    const record = {
+        type: 'Feature',
+        id,
         geometry: geometryToGeoJson(feature.getGeometry()),
-        properties: {
-            text: feature.get('text'),
-            fontSize: feature.get('fontSize') || 12,
-            fontColor: feature.get('fontColor') || '#000000',
+        properties: { category, kind: type }
+    };
+    if (category === 'annotations') {
+        record.properties.text = feature.get('text');
+        record[GEOJSON_METADATA] = {
+            fontSize: feature.get('fontSize'),
+            fontColor: feature.get('fontColor'),
             labelVisible: feature.get('annotationLabelHidden') !== true,
             pointVisible: feature.get('annotationPointVisible') !== false
-        }
-    };
+        };
+    }
+    return record;
 }
 
-function serializeSimpleFeature(item) {
-    return {
-        id: item.id,
-        type: item.type,
-        geometry: geometryToGeoJson(item.feature.getGeometry())
-    };
-}
-
-/** Creates a versioned, portable save document. Pass `{ itemIds }` (or an
- * array/Set of item ids) to include only a future UI's selected items. */
+/** Creates a GeoJSON FeatureCollection containing the requested items. */
 export function createFeatureSaveDocument(selection = null) {
     const includedIds = selectedItemIds(selection);
     const items = getSavableFeatureItems().filter((item) => !includedIds || includedIds.has(item.id));
 
-    return {
-        format: FEATURE_SAVE_FORMAT,
-        application: FEATURE_SAVE_APPLICATION,
-        schemaVersion: FEATURE_SAVE_SCHEMA_VERSION,
-        savedAt: new Date().toISOString(),
-        geometryProjection: FEATURE_SAVE_GEOMETRY_PROJECTION,
-        annotations: items.filter((item) => item.category === 'annotations').map(serializeAnnotation),
-        drawings: items.filter((item) => item.category === 'drawings').map(serializeSimpleFeature),
-        measurements: items.filter((item) => item.category === 'measurements').map(serializeSimpleFeature)
-    };
+    return validateFeatureSaveDocument({
+        type: 'FeatureCollection',
+        [GEOJSON_METADATA]: { schemaVersion: SCHEMA_VERSION },
+        features: items.map(serializeFeature)
+    });
 }
 
 function isPlainObject(value) {
@@ -146,7 +151,7 @@ function fail(message) {
 }
 
 function validateCoordinate(coordinate, path) {
-    if (!Array.isArray(coordinate) || coordinate.length < 2 || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1])) {
+    if (!Array.isArray(coordinate) || coordinate.length < 2 || coordinate.length > 3 || !coordinate.every(Number.isFinite)) {
         fail(`${path} must be a finite coordinate.`);
     }
     if (coordinate[0] < -180 || coordinate[0] > 180 || coordinate[1] < -90 || coordinate[1] > 90) {
@@ -155,7 +160,7 @@ function validateCoordinate(coordinate, path) {
 }
 
 function sameCoordinate(first, second) {
-    return first[0] === second[0] && first[1] === second[1];
+    return first.length === second.length && first.every((value, index) => value === second[index]);
 }
 
 function validateGeometry(geometry, expectedType, path) {
@@ -198,8 +203,7 @@ function validateId(value, path) {
     return value;
 }
 
-function validateAnnotation(record, index, ids) {
-    const path = `annotations[${index}]`;
+function validateAnnotation(record, path, ids, legacy = false) {
     if (!isPlainObject(record) || record.type !== 'text') {
         fail(`${path} must be a text annotation record.`);
     }
@@ -210,7 +214,8 @@ function validateAnnotation(record, index, ids) {
     if (!isPlainObject(record.properties)
         || typeof record.properties.text !== 'string' || record.properties.text.trim() === ''
         || !Number.isFinite(record.properties.fontSize)
-        || record.properties.fontSize < 8 || record.properties.fontSize > 48 || typeof record.properties.fontColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(record.properties.fontColor)
+        || (legacy && (record.properties.fontSize < 8 || record.properties.fontSize > 48))
+        || typeof record.properties.fontColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(record.properties.fontColor)
         || typeof record.properties.labelVisible !== 'boolean'
         || typeof record.properties.pointVisible !== 'boolean') {
         fail(`${path}.properties is malformed.`);
@@ -221,9 +226,8 @@ function validateAnnotation(record, index, ids) {
     return record;
 }
 
-function validateSimpleRecord(record, index, category, allowedTypes, ids) {
-    const path = `${category}[${index}]`;
-    if (!isPlainObject(record) || typeof record.type !== 'string' || !allowedTypes[record.type]) {
+function validateSimpleRecord(record, path, allowedTypes, ids) {
+    if (!isPlainObject(record) || typeof record.type !== 'string' || !Object.hasOwn(allowedTypes, record.type)) {
         fail(`${path} has an unsupported type.`);
     }
     const id = validateId(record.id, path);
@@ -233,19 +237,19 @@ function validateSimpleRecord(record, index, category, allowedTypes, ids) {
     return record;
 }
 
-/** Validates a parsed document without changing map state. */
-export function validateFeatureSaveDocument(document) {
-    if (!isPlainObject(document)) fail('The save file must contain a JSON object.');
-    if (document.format !== FEATURE_SAVE_FORMAT || document.application !== FEATURE_SAVE_APPLICATION) {
-        fail('This is not a GPMapCompV2 feature-save file.');
+function validateVersion(version) {
+    if (version !== SCHEMA_VERSION) {
+        fail(`Unsupported feature-save schema version: ${typeof version === 'number' ? version : 'missing or invalid'}.`);
     }
-    if (document.schemaVersion !== FEATURE_SAVE_SCHEMA_VERSION) {
-        fail(`Unsupported feature-save schema version: ${String(document.schemaVersion)}.`);
-    }
+}
+
+function decodeLegacyDocument(document) {
+    if (document.application !== 'GPMapCompV2') fail('The legacy feature-save application is invalid.');
+    validateVersion(document.schemaVersion);
     if (typeof document.savedAt !== 'string' || Number.isNaN(Date.parse(document.savedAt))) {
         fail('The save file timestamp is invalid.');
     }
-    if (document.geometryProjection !== FEATURE_SAVE_GEOMETRY_PROJECTION) {
+    if (document.geometryProjection !== GEOMETRY_PROJECTION) {
         fail('The save file uses an unsupported geometry projection.');
     }
     for (const category of ['annotations', 'drawings', 'measurements']) {
@@ -253,16 +257,75 @@ export function validateFeatureSaveDocument(document) {
     }
 
     const ids = new Set();
-    document.annotations.forEach((record, index) => validateAnnotation(record, index, ids));
-    document.drawings.forEach((record, index) => validateSimpleRecord(record, index, 'drawings', DRAWING_GEOMETRIES, ids));
-    document.measurements.forEach((record, index) => validateSimpleRecord(record, index, 'measurements', MEASUREMENT_GEOMETRIES, ids));
+    document.annotations.forEach((record, index) => validateAnnotation(record, `annotations[${index}]`, ids, true));
+    document.drawings.forEach((record, index) => validateSimpleRecord(record, `drawings[${index}]`, DRAWING_GEOMETRIES, ids));
+    document.measurements.forEach((record, index) => validateSimpleRecord(record, `measurements[${index}]`, MEASUREMENT_GEOMETRIES, ids));
+    return document;
+}
+
+function hasGeoJSONMetadata(document) {
+    return isPlainObject(document) && Object.hasOwn(document, GEOJSON_METADATA);
+}
+
+export function isFeatureSaveDocument(document) {
+    return hasGeoJSONMetadata(document) || document?.format === LEGACY_FORMAT;
+}
+
+function decodeGeoJSONDocument(document) {
+    if (document.type !== 'FeatureCollection' || !Array.isArray(document.features) || Object.hasOwn(document, 'crs')) {
+        fail('A Map Composer GeoJSON file must be a WGS 84 FeatureCollection.');
+    }
+    const metadata = document[GEOJSON_METADATA];
+    if (!isPlainObject(metadata)) fail('Map Composer GeoJSON metadata is malformed.');
+    validateVersion(metadata.schemaVersion);
+
+    const collections = { annotations: [], drawings: [], measurements: [] };
+    const ids = new Set();
+    document.features.forEach((feature, index) => {
+        const path = `features[${index}]`;
+        if (feature?.type !== 'Feature' || !isPlainObject(feature.properties)) {
+            fail(`${path} must be a GeoJSON Feature with properties.`);
+        }
+        const { category, kind, text } = feature.properties;
+        const record = { id: feature.id, type: kind, geometry: feature.geometry };
+        switch (category) {
+            case 'annotations': {
+                const style = feature[GEOJSON_METADATA];
+                if (!isPlainObject(style)) fail(`${path} is missing annotation metadata.`);
+                const { fontSize, fontColor, labelVisible, pointVisible } = style;
+                record.properties = { text, fontSize, fontColor, labelVisible, pointVisible };
+                collections.annotations.push(validateAnnotation(record, path, ids));
+                break;
+            }
+            case 'drawings':
+                collections.drawings.push(validateSimpleRecord(record, path, DRAWING_GEOMETRIES, ids));
+                break;
+            case 'measurements':
+                collections.measurements.push(validateSimpleRecord(record, path, MEASUREMENT_GEOMETRIES, ids));
+                break;
+            default:
+                fail(`${path} has an unsupported feature category.`);
+        }
+    });
+    return collections;
+}
+
+function decodeFeatureSaveDocument(document) {
+    if (hasGeoJSONMetadata(document)) return decodeGeoJSONDocument(document);
+    if (document?.format === LEGACY_FORMAT) return decodeLegacyDocument(document);
+    fail('Select a file created with Map Composer Save Features.');
+}
+
+/** Validates a parsed document without changing map state. */
+export function validateFeatureSaveDocument(document) {
+    decodeFeatureSaveDocument(document);
     return document;
 }
 
 function readGeometry(geometry, path) {
     try {
         const restored = new ol.format.GeoJSON().readGeometry(geometry, {
-            dataProjection: FEATURE_SAVE_GEOMETRY_PROJECTION,
+            dataProjection: GEOMETRY_PROJECTION,
             featureProjection: getMapProjectionCode()
         });
         if (!restored) fail(`${path} could not be restored.`);
@@ -298,7 +361,7 @@ function restoreSimpleFeature(record, index, category, propertyName) {
  * Existing items are never cleared or replaced.
  */
 export function restoreFeatureSaveDocument(document) {
-    const validDocument = validateFeatureSaveDocument(document);
+    const collections = decodeFeatureSaveDocument(document);
     // A load merges with the current map. Persistent IDs identify an item for
     // its whole lifetime, so an existing ID is a duplicate to skip, never an
     // occasion to generate a replacement ID.
@@ -319,17 +382,17 @@ export function restoreFeatureSaveDocument(document) {
         };
     };
     const annotations = restoreNewRecords(
-        validDocument.annotations,
+        collections.annotations,
         'annotations',
         (record, index) => restoreAnnotation(record, index)
     );
     const drawings = restoreNewRecords(
-        validDocument.drawings,
+        collections.drawings,
         'drawings',
         (record, index) => restoreSimpleFeature(record, index, 'drawings', 'drawingType')
     );
     const measurements = restoreNewRecords(
-        validDocument.measurements,
+        collections.measurements,
         'measurements',
         (record, index) => restoreSimpleFeature(record, index, 'measurements', 'measurementType')
     );
@@ -353,10 +416,10 @@ export function restoreFeatureSaveDocument(document) {
     };
 }
 
-/** Reads and validates a user-selected local JSON file without restoring it. */
+/** Reads and validates a user-selected feature-save file without restoring it. */
 export async function readFeatureSaveFile(file) {
     if (!file || typeof file.text !== 'function') {
-        fail('Select a JSON feature-save file first.');
+        fail('Select a Map Composer feature-save file first.');
     }
 
     let document;
@@ -373,20 +436,34 @@ export async function loadFeatureSaveFile(file) {
     return restoreFeatureSaveDocument(await readFeatureSaveFile(file));
 }
 
-export function getFeatureSaveFilename(date = new Date()) {
+export function getDefaultFeatureSaveBasename(date = new Date()) {
     const pad = (value) => String(value).padStart(2, '0');
     const timestamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
-    return `NAMRIA_GPMapComp_Features_${timestamp}.json`;
+    return `NAMRIA_GPMapComp_Features_${timestamp}`;
+}
+
+export function getFeatureSaveFilename(basename = getDefaultFeatureSaveBasename()) {
+    const name = basename.trim().replace(/(?:\s*\.(?:geojson|json))+$/i, '').trimEnd();
+    if (!name) fail('Enter a file name.');
+    if (/[<>:"/\\|?*\u0000-\u001f\u007f]/u.test(name) || name.endsWith('.')) {
+        fail('Use a file name without special characters or a trailing period.');
+    }
+    if (/^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]) *(?:\.|$)/i.test(name)) {
+        fail('This file name is reserved. Enter a different name.');
+    }
+    const filename = name + SAVE_EXTENSION;
+    if (new TextEncoder().encode(filename).length > 255) fail('Enter a shorter file name.');
+    return filename;
 }
 
 /** Triggers a browser download; no browser storage or backend is used. */
-export function downloadFeatureSaveFile(selection = null) {
+export function downloadFeatureSaveFile(selection = null, filename = getFeatureSaveFilename()) {
     const document = createFeatureSaveDocument(selection);
-    const blob = new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(document, null, 2)], { type: 'application/geo+json' });
     const url = URL.createObjectURL(blob);
     const link = window.document.createElement('a');
     link.href = url;
-    link.download = getFeatureSaveFilename();
+    link.download = filename;
     link.style.display = 'none';
     window.document.body.appendChild(link);
     link.click();

@@ -150,7 +150,15 @@ GPMapCompV2 is built using modern web technologies for performance, maintainabil
 - Keyhole Markup Language (KML)
 - Comma-Separated Values (CSV)
 
-In Upload Dataset, the GeoJSON format also accepts .json files created with Save Features. Choose Upload to restore annotations, drawings, and measurements to the map.
+In **Save Features**, select the annotations, drawings, and measurements to include. Keep the generated `NAMRIA_GPMapComp_Features_YYYYMMDD-HHmm` file name or edit it before saving. The file uses the fixed `.geojson` extension. Compatible with Map Composer and other GIS applications.
+
+Each save is a GeoJSON FeatureCollection with WGS 84 coordinates in longitude, latitude order. A single file can contain points, lines, and polygons. Feature IDs and properties retain the feature category, kind, and annotation text. Map Composer uses versioned `gpmapcomp` metadata to identify saves and restore annotation styling and visibility. Measurement values are recalculated from geometry. [GeoJSON specification (RFC 7946)](https://www.rfc-editor.org/rfc/rfc7946.html)
+
+Use **Load Features** or **Upload Dataset → GeoJSON** to restore editable features from a Map Composer save. Both workflows also accept legacy Map Composer `.json` saves and skip features with IDs already loaded in their respective categories. Ordinary GeoJSON uploaded through **Upload Dataset** is added as a vector layer.
+
+Other GIS applications can read the geometry and attributes. They may ignore annotation styling or discard Map Composer metadata on re-export. Keep the original file if you need to restore editable features in Map Composer.
+
+For features spanning the antimeridian, draw or measure separate parts on each side before saving.
 
 ### Raster Data
 

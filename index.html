@@ -617,12 +617,25 @@
 
     <!-- Feature Save Modal -->
     <div class="modal-overlay" id="featureSaveModal">
-        <div class="modal feature-save-modal">
+        <div class="modal feature-save-modal" role="dialog" aria-labelledby="featureSaveTitle">
             <div class="modal-header">
-                <div class="modal-title"><i class="fas fa-floppy-disk"></i> Save Features</div>
+                <div class="modal-title" id="featureSaveTitle"><i class="fas fa-floppy-disk" aria-hidden="true"></i> Save Features</div>
                 <button class="modal-close" onclick="closeModal('featureSaveModal')" title="Close" aria-label="Close dialog">&times;</button>
             </div>
             <div class="modal-body">
+                <div class="feature-save-filename">
+                    <label class="form-label" for="featureSaveBasename">File name</label>
+                    <div class="feature-save-filename-row">
+                        <div class="feature-save-input-field">
+                            <input type="text" class="form-input" id="featureSaveBasename" required spellcheck="false"
+                                   autocomplete="off" autocapitalize="off" aria-describedby="featureSaveExtension featureSaveFilenameError">
+                            <button type="button" class="feature-save-clear" id="featureSaveClear" aria-label="Clear file name" title="Clear file name" hidden>&times;</button>
+                        </div>
+                        <span id="featureSaveExtension">.geojson</span>
+                    </div>
+                    <p class="feature-save-filename-error" id="featureSaveFilenameError" aria-live="polite"></p>
+                    <p class="feature-save-guidance">Compatible with Map Composer and other GIS applications.</p>
+                </div>
                 <div class="feature-save-selection-bar">
                     <label><input type="checkbox" id="featureSaveSelectAll"> <span>Select All</span></label>
                     <span id="featureSaveSelectionStatus" aria-live="polite">0 selected</span>
@@ -637,7 +650,7 @@
         </div>
     </div>
 
-    <input type="file" id="featureSaveFileInput" accept=".json,application/json" hidden>
+    <input type="file" id="featureSaveFileInput" accept=".geojson,.json,application/geo+json,application/json" hidden>
 
     <!-- MODALS -->
     <!-- Annotation Input Popup -->
@@ -718,7 +731,7 @@
                     <label class="form-label" for="geojsonInput">Select GeoJSON or Saved Features File</label>
                     <div class="upload-area" role="button" tabindex="0" onclick="document.getElementById('geojsonInput').click()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
                         <div class="upload-icon" aria-hidden="true"><i class="fas fa-file-code"></i></div>
-                        <div class="upload-text">Choose a GeoJSON file or a .json file created with Save Features</div>
+                        <div class="upload-text">Choose GeoJSON or a legacy Map Composer feature-save file</div>
                     </div>
                     <div id="geojsonFilePreview" class="file-preview">
                         <div class="file-preview-icon"><i class="fas fa-file-code"></i></div>

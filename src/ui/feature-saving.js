@@ -2,6 +2,8 @@ import { closeModal, openModal } from './modal.js';
 import { showToast } from './toast.js';
 import {
     downloadFeatureSaveFile,
+    getDefaultFeatureSaveBasename,
+    getFeatureSaveFilename,
     getSavableFeatureItems,
     loadFeatureSaveFile
 } from '../services/feature-save-service.js';
@@ -33,7 +35,7 @@ function setSaveButtonState(isDisabled) {
     saveButton.classList.toggle('is-disabled', isDisabled);
 }
 
-function getFeatureLabel(item, index, typeCounts) {
+function getFeatureLabel(item, typeCounts) {
     if (item.category === 'annotations') {
         return item.feature.get('text') || 'Untitled annotation';
     }
@@ -68,24 +70,49 @@ function renderSaveItems() {
     if (!container) return;
 
     const typeCounts = { annotations: {}, drawings: {}, measurements: {} };
-    const groups = Object.keys(CATEGORY_LABELS).map((category) => {
+    container.replaceChildren();
+    for (const [category, title] of Object.entries(CATEGORY_LABELS)) {
         const items = saveItems.filter((item) => item.category === category);
-        if (!items.length) return '';
-        const rows = items.map((item, index) => {
-            const label = getFeatureLabel(item, index, typeCounts);
-            const checkboxId = `feature-save-${item.id}`;
-            return `<label class="feature-save-item" for="${checkboxId}" title="${label.replaceAll('"', '&quot;')}">
-                <input type="checkbox" id="${checkboxId}" value="${item.id}">
-                <span class="feature-save-item-label">${label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')}</span>
-            </label>`;
-        }).join('');
-        return `<section class="feature-save-group"><h3>${CATEGORY_LABELS[category]}</h3>${rows}</section>`;
-    }).join('');
-    container.innerHTML = groups;
-    container.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
-        checkbox.addEventListener('change', updateSelectionState);
-    });
+        if (!items.length) continue;
+        const group = document.createElement('section');
+        group.className = 'feature-save-group';
+        const heading = document.createElement('h3');
+        heading.textContent = title;
+        group.append(heading);
+        for (const item of items) {
+            const row = document.createElement('label');
+            row.className = 'feature-save-item';
+            row.title = getFeatureLabel(item, typeCounts);
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.value = item.id;
+            checkbox.addEventListener('change', updateSelectionState);
+            const label = document.createElement('span');
+            label.className = 'feature-save-item-label';
+            label.textContent = row.title;
+            row.append(checkbox, label);
+            group.append(row);
+        }
+        container.append(group);
+    }
     updateSelectionState();
+}
+
+function setFilenameError(input, message = '') {
+    input.setAttribute('aria-invalid', String(Boolean(message)));
+    document.getElementById('featureSaveFilenameError').textContent = message;
+}
+
+function updateFilenameClear(input) {
+    const clear = document.getElementById('featureSaveClear');
+    if (clear) clear.hidden = !input.value;
+}
+
+function clearFilename(input) {
+    input.value = '';
+    setFilenameError(input);
+    updateFilenameClear(input);
+    input.focus();
 }
 
 export function openFeatureSaveDialog() {
@@ -94,6 +121,11 @@ export function openFeatureSaveDialog() {
         showToast('No Features Available', 'No features available to save.', 'info', 2200);
         return;
     }
+    const input = document.getElementById('featureSaveBasename');
+    input.value = getDefaultFeatureSaveBasename();
+    input.setSelectionRange(0, 0);
+    setFilenameError(input);
+    updateFilenameClear(input);
     renderSaveItems();
     openModal('featureSaveModal');
 }
@@ -113,10 +145,20 @@ export function saveSelectedFeatures() {
         return;
     }
 
+    const input = document.getElementById('featureSaveBasename');
+    let filename;
     try {
-        downloadFeatureSaveFile({ itemIds: selectedIds });
+        filename = getFeatureSaveFilename(input.value);
+    } catch (error) {
+        setFilenameError(input, error.message);
+        input.focus();
+        return;
+    }
+
+    try {
+        downloadFeatureSaveFile({ itemIds: selectedIds }, filename);
         closeModal('featureSaveModal');
-        showToast('Features Saved', 'Selected features were saved to a GPMapCompV2 JSON file.', 'success');
+        showToast('Features Saved', 'Selected features were saved to a GeoJSON file.', 'success');
     } catch (error) {
         showToast('Save Failed', error.message || 'The features could not be saved.', 'error', 3000);
     }
@@ -153,4 +195,19 @@ export function loadFeaturesFromFile(event) {
 export function initializeFeatureSaving() {
     document.getElementById('featureSaveSelectAll')?.addEventListener('change', selectAllFeatureSaveItems);
     document.getElementById('featureSaveFileInput')?.addEventListener('change', loadFeaturesFromFile);
+    const input = document.getElementById('featureSaveBasename');
+    input?.addEventListener('input', () => {
+        setFilenameError(input);
+        updateFilenameClear(input);
+    });
+    document.getElementById('featureSaveClear')?.addEventListener('click', (event) => {
+        event.preventDefault();
+        clearFilename(input);
+    });
+    input?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            saveSelectedFeatures();
+        }
+    });
 }

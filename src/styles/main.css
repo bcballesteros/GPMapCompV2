@@ -4477,7 +4477,97 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
 }
 
 .feature-save-modal {
+    display: flex;
+    flex-direction: column;
     width: 560px;
+    overflow: hidden;
+}
+
+.feature-save-modal > :is(.modal-header, .modal-footer) {
+    flex: 0 0 auto;
+}
+
+.feature-save-modal > .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.feature-save-filename {
+    margin-bottom: var(--spacing-4);
+}
+
+.feature-save-filename-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    color: var(--gray-700);
+    font-size: var(--font-size-base);
+}
+
+.feature-save-input-field {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.feature-save-input-field .form-input {
+    width: 100%;
+    min-width: 0;
+    padding-right: 42px;
+    transition-property: border-color, box-shadow, background-color;
+}
+
+.feature-save-input-field .form-input:not(:focus) {
+    text-overflow: ellipsis;
+}
+
+.feature-save-input-field .form-input[aria-invalid="true"] {
+    border-color: var(--error);
+}
+
+.feature-save-clear {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    display: inline-flex;
+    width: 30px;
+    height: 30px;
+    align-items: center;
+    justify-content: center;
+    transform: translateY(-50%);
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--gray-500);
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.feature-save-input-field:not(:focus-within) .feature-save-clear,
+.feature-save-clear[hidden] {
+    display: none;
+}
+
+.feature-save-clear:hover,
+.feature-save-clear:focus-visible {
+    background: var(--gray-100);
+    color: var(--gray-700);
+}
+
+.feature-save-filename-error,
+.feature-save-guidance {
+    margin: var(--spacing-2) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--gray-600);
+}
+
+.feature-save-filename-error {
+    color: var(--error);
+}
+
+.feature-save-filename-error:empty {
+    margin: 0;
 }
 
 .feature-save-selection-bar {
@@ -4507,11 +4597,6 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     margin: calc(var(--spacing-2) * -1) 0 var(--spacing-3);
     color: var(--gray-600);
     font-size: 12px;
-}
-
-.feature-save-items {
-    max-height: 52vh;
-    overflow-y: auto;
 }
 
 .feature-save-group + .feature-save-group {
@@ -6093,6 +6178,8 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     .annotation-popup textarea,
     .annotation-edit-popover input,
     .annotation-edit-popover textarea { font-size: 16px; }
+    .feature-save-input-field .form-input { min-height: 44px; padding-right: 48px; }
+    .feature-save-clear { right: 2px; width: 40px; height: 40px; }
 
     .attributes-modal {
         /* Desktop drag geometry is kept for the next desktop session of this dialog. */

@@ -7,7 +7,7 @@ import { parseGeoJSONDataset, parseUploadFile, readGeoJSON } from '../services/s
 import { formatGeoPackageFileLimit, GEOPACKAGE_BASELINE_BYTES, getGeoPackageFileLimit, validateGeoPackageFile } from '../services/geopackage-file-policy.js';
 import { describeReaderError, GeoTiffError, workerRetry } from '../services/geotiff-errors.js';
 import { getGeoTiffPolicy, rasterVisibilityLimitMessage, validateGeoTiffFile } from '../services/geotiff-policy.js';
-import { FEATURE_SAVE_FORMAT, restoreFeatureSaveDocument, validateFeatureSaveDocument } from '../services/feature-save-service.js';
+import { isFeatureSaveDocument, restoreFeatureSaveDocument, validateFeatureSaveDocument } from '../services/feature-save-service.js';
 import { geojsonToOpenLayers } from '../utils/geo.js';
 import { createGpLayerConfig } from '../services/gp-service.js';
 import { createWmsLayerConfig } from '../services/wms-service.js';
@@ -410,7 +410,7 @@ export async function handleGeoJSONSelect(event) {
     try {
         const raw = await readGeoJSON(file);
         if (geojsonSelection !== selection) return;
-        if (raw?.format === FEATURE_SAVE_FORMAT) {
+        if (isFeatureSaveDocument(raw)) {
             selection.featureSaveDocument = validateFeatureSaveDocument(raw);
             geojsonFeedback('Saved Features file ready. Select Upload to restore its features.');
         } else {

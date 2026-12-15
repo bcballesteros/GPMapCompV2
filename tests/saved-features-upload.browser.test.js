@@ -7,7 +7,7 @@ import { browserSession } from './helpers/browser-session.js';
 test('Save Features round-trips through Upload Dataset and Load Features', {
     skip: !process.env.TEST_SAVED_FEATURES_BROWSER, timeout: 90000
 }, async t => {
-    const server = await createServer({ server: { host: '127.0.0.1', port: 0, open: false } });
+    const server = await createServer({ envFile: false, server: { host: '127.0.0.1', port: 0, open: false } });
     await server.listen();
     try {
         await browserSession(async call => {
@@ -46,18 +46,32 @@ test('Save Features round-trips through Upload Dataset and Load Features', {
                 if (process.env.TEST_SAVED_FEATURES_SCREENSHOTS) {
                     await evaluate('window.savedFeaturesSuite.waitForReviewReady()');
                 }
-
-                for (const [width, height] of [[1366, 768], [768, 1024], [390, 844], [844, 390]]) {
+                const viewports = [[1366, 768], [768, 1024], [390, 844], [844, 390]];
+                const setViewport = async (width, height) => {
                     const mobile = width <= 1024;
                     await call('Emulation.setTouchEmulationEnabled', { enabled: mobile });
                     await call('Emulation.setDeviceMetricsOverride', {
                         width, height, deviceScaleFactor: 1, mobile,
                         screenOrientation: width > height ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 }
                     });
+                };
+
+                for (const [width, height] of viewports) {
+                    await setViewport(width, height);
                     assert.equal(await evaluate(`window.savedFeaturesSuite.verifyGeoJSONModalLayout(${width}, ${height})`), true);
+                }
+                await evaluate('window.savedFeaturesSuite.openSaveLayoutReview()');
+                const directory = '.tmp/batch-c';
+                if (process.env.TEST_SAVED_FEATURES_SAMPLE || process.env.TEST_SAVED_FEATURES_SCREENSHOTS) {
+                    await mkdir(directory, { recursive: true });
+                }
+                if (process.env.TEST_SAVED_FEATURES_SAMPLE) {
+                    await writeFile(`${directory}/saved-features.geojson`, await evaluate('window.savedFeaturesSuite.getDownloadedGeoJSON()'));
+                }
+                for (const [width, height] of viewports) {
+                    await setViewport(width, height);
+                    assert.equal(await evaluate(`window.savedFeaturesSuite.verifySaveModalLayout(${width}, ${height})`), true);
                     if (process.env.TEST_SAVED_FEATURES_SCREENSHOTS) {
-                        const directory = '.ai/reviews/batch-b';
-                        await mkdir(directory, { recursive: true });
                         const { data } = await call('Page.captureScreenshot', { format: 'png' });
                         await writeFile(`${directory}/saved-features-${width}x${height}.png`, Buffer.from(data, 'base64'));
                     }
