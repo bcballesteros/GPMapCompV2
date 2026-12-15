@@ -2720,7 +2720,8 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
 }
 
 .annotation-tools-section .tool-section-content,
-.measurement-section .tool-section-content {
+.measurement-section .tool-section-content,
+.map-settings-section .tool-section-content {
     max-height: none;
     overflow-y: visible;
 }
@@ -2747,7 +2748,8 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     font-weight: 700;
 }
 
-.label-attribute-select {
+.label-attribute-select,
+#mapScaleSelect {
     width: 100%;
     min-height: 42px;
     padding: 11px 38px 11px 14px;
@@ -2767,7 +2769,8 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     cursor: pointer;
 }
 
-.label-attribute-select:focus-visible {
+.label-attribute-select:focus-visible,
+.map-scale-control :is(select, input, button):focus-visible {
     outline: 2px solid rgba(37, 99, 235, 0.35);
     outline-offset: 2px;
     border-color: var(--accent);
@@ -4125,6 +4128,126 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
     height: 18px;
     accent-color: var(--accent);
     flex-shrink: 0;
+}
+
+.map-scale-control {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--gray-200);
+    color: var(--gray-700);
+    font-size: var(--font-size-sm);
+}
+
+.map-scale-control label,
+.map-scale-current {
+    font-weight: 700;
+}
+
+.map-scale-control label {
+    color: var(--gray-700);
+    font-size: var(--font-size-sm);
+}
+
+.map-scale-current {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2px 8px;
+    margin-bottom: 4px;
+    font-size: var(--font-size-sm);
+}
+
+.map-scale-current strong {
+    color: var(--gray-900);
+    font-variant-numeric: tabular-nums;
+}
+
+.map-scale-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.map-scale-entry-field {
+    position: relative;
+    min-width: 0;
+}
+
+.map-scale-entry input {
+    min-width: 0;
+    width: 100%;
+    padding: 8px 38px 8px 10px;
+    border: 1px solid var(--gray-200);
+    border-radius: 12px;
+    color: var(--gray-800);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+}
+
+.map-scale-entry input::placeholder {
+    color: var(--gray-500);
+    opacity: 1;
+}
+
+.map-scale-clear {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    display: inline-flex;
+    width: 30px;
+    height: 30px;
+    align-items: center;
+    justify-content: center;
+    transform: translateY(-50%);
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--gray-500);
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.map-scale-entry-field:not(:focus-within) .map-scale-clear,
+.map-scale-clear[hidden] {
+    display: none;
+}
+
+.map-scale-clear:hover {
+    background: var(--gray-100);
+    color: var(--gray-700);
+}
+
+.map-scale-entry button {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+}
+
+.map-scale-entry input[aria-invalid="true"] {
+    border-color: #b91c1c;
+}
+
+.map-scale-control p {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    line-height: 1.35;
+}
+
+#mapScaleStatus {
+    color: var(--gray-800);
+}
+
+#mapScaleStatus:empty {
+    position: absolute;
+}
+
+#mapScaleHint {
+    color: var(--gray-600);
 }
 
 .smart-help-panel {
@@ -5880,6 +6003,15 @@ h5 { font-size: 14px; font-weight: 600; line-height: 1.4; }
         overflow: visible;
     }
     .is-drawer-open .tool-btn { min-height: 44px; }
+    .map-scale-entry input {
+        padding-right: 48px;
+        font-size: 16px;
+    }
+    .map-scale-clear {
+        right: 2px;
+        width: 40px;
+        height: 40px;
+    }
     .is-drawer-open .drawer-close {
         display: flex;
         width: 44px;

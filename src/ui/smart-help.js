@@ -5,7 +5,7 @@ const byId = id => document.getElementById(id);
 const help = (primary, secondary) => ({ primary, secondary });
 
 const sectionHelp = {
-    mapSettings: help('Map Settings', 'Show or hide the north arrow, scale bar, active layer labels, or text annotations.'),
+    mapSettings: help('Map Settings', 'Set a nominal navigation scale or show and hide workspace overlays.'),
     measurement: help('Measurement Tools', 'Choose Measure Distance or Measure Area, add vertices, then double-click to finish.'),
     drawing: help('Drawing Tools', 'Choose Point, Line, Polygon, or Freehand. Turn off the drawing tool to select a finished drawing.'),
     annotation: help('Annotation Tools', 'Choose Add Text Annotation and click its map location. Use Show Text Annotations to control all map notes.'),
@@ -15,7 +15,8 @@ const sectionHelp = {
 
 const controlHelp = {
     '#northArrowToggle': help('North arrow', 'Show or hide the north arrow on the map.'),
-    '#scaleBarToggle': help('Scale bar', 'Show or hide the map scale, which updates as you zoom.'),
+    '#scaleBarToggle': help('Scale bar', 'Show or hide the graphic scale bar. Current Map Scale remains available in Map Settings.'),
+    '#mapScaleSelect, #customMapScale': help('Set Map Scale', 'Choose a preset or enter a positive custom denominator and select Apply. Use Current Map Scale to see the achieved nominal scale for on-screen navigation.'),
     '#labelsToggle': help('Active layer labels', 'Show or hide labels on layers with Show Labels enabled.'),
     '#annotationsToggle, #annotationToolsTextToggle': help('Text annotation visibility', 'Show or hide all text annotations on the map.'),
     '#loadFeaturesBtn': help('Load saved map features', 'Choose a GPMapCompV2 JSON file to add its annotations, drawings, and measurements to the workspace.'),

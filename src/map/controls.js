@@ -2,13 +2,16 @@ import { getMap } from '../state/store.js';
 import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM } from '../config/defaults.js';
 import { applyLabelsVisibility, syncLabelsToggle } from '../tools/labels-tool.js';
 import ol from '../lib/ol.js';
+import { NOMINAL_SCALE_DPI } from './nominal-scale.js';
+import { initializeMapScale } from '../ui/map-scale.js';
 
 function createScaleControl() {
     return new ol.control.ScaleLine({
         units: 'metric',
         bar: true,
         steps: 4,
-        text: true
+        text: true,
+        dpi: NOMINAL_SCALE_DPI
     });
 }
 
@@ -23,6 +26,7 @@ function removeDefaultZoomControl(map) {
 export function setupMapControls(map) {
     const scaleControl = createScaleControl();
     map.addControl(scaleControl);
+    initializeMapScale(map);
     removeDefaultZoomControl(map);
     syncLabelsToggle();
 

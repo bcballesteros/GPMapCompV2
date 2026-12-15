@@ -315,6 +315,33 @@ The Layers sidebar scales from 256 to 288 px (`21.1vw`); Tools & Properties scal
 
 The sidebars use the Phase 1A surface and apply a 3 px backdrop blur in supported browsers. The map stays between the inline panels. The desktop browser test verifies sidebar widths, collapse preferences, and OpenLayers sizing at 1920 × 1080, 1440 × 900, 1366 × 768, 1280 × 800, and 1100 × 700.
 
+### Nominal map scale
+
+Under **Tools & Properties → Map Settings**, **Current Map Scale** follows the
+live map, including while the graphic scale bar is hidden. Choose a preset
+from 1:5,000 through 1:1,000,000 to navigate immediately, or choose **Custom Scale**,
+enter a positive denominator and select **Apply**. Custom entry accepts grouping
+commas and a decimal point. An unfinished entry stays in place during navigation.
+
+The interactive ratio uses OpenLayers point resolution in ground metres per CSS
+pixel at the viewport center, divided by the OGC reference pixel size of
+0.28 mm (about 90.714 DPI). Latitude and projection influence point resolution.
+Device pixel ratio affects rendering density only. Both interactive readouts round
+to the same whole ratio, with up to one unit of rounding tolerance (denominator,
+or numerator for scales larger than 1:1). Scale requests use a relative tolerance
+of 0.0001% against the unrounded result.
+
+The available custom range depends on the active projection, center, rotation,
+viewport size, and OpenLayers resolution constraints. Intermediate resolutions
+are used where permitted. If the view clips or snaps a request, it reports the
+achieved scale. A scale that would move the center or change the rotation is
+declined. This convention is intended for on-screen navigation. Physical print
+scale may differ, and the separate Export and Share scale-bar calibration is
+independent.
+
+`TEST_MAP_SCALE_BROWSER=1` enables `tests/map-scale.browser.test.js`.
+Set `MAP_SCALE_SCREENSHOT_DIR` to capture the desktop and phone layouts.
+
 ## Phone and tablet workspace
 
 At widths of 1024 CSS px or less, or heights of 480 CSS px or less, the map fills the workspace and the navbar exposes **Layers** and **Tools**. The navbar uses two rows at widths of 720 px or less and gives the controls more room on very narrow phones at 340 px or less. Location search, basemap selection, Share, and Export stay in the navbar. Short viewports use a horizontal map-control cluster with zoom, reset, and the north indicator. The scale, attribution, and compact status bar sit along the bottom.

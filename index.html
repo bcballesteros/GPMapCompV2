@@ -402,7 +402,7 @@
                         <span class="tool-icon amber"><i class="fas fa-sliders"></i></span>
                         <span class="tool-section-info">
                             <span class="tool-section-title">Map Settings</span>
-                            <span class="tool-section-desc">Adjust visible workspace overlays</span>
+                            <span class="tool-section-desc">Set map scale and overlay visibility</span>
                         </span>
                         <span class="tool-section-chevron" aria-hidden="true">&rsaquo;</span>
                     </button>
@@ -424,6 +424,32 @@
                                 <input type="checkbox" checked id="annotationsToggle">
                                 <span>Show Text Annotations</span>
                             </label>
+                        </div>
+                        <div class="map-scale-control">
+                            <div class="map-scale-current">
+                                <span>Current Map Scale</span>
+                                <strong id="currentMapScale">Unavailable</strong>
+                            </div>
+                            <label for="mapScaleSelect">Set Map Scale</label>
+                            <select id="mapScaleSelect" aria-describedby="mapScaleHint">
+                                <option value="" disabled selected>Choose a scale</option>
+                                <option value="custom">Custom Scale</option>
+                            </select>
+                            <form id="customMapScale" hidden>
+                                <label for="mapScaleDenominator">Scale denominator</label>
+                                <div class="map-scale-entry">
+                                    <div class="map-scale-entry-field">
+                                        <input id="mapScaleDenominator" type="text" inputmode="decimal" autocomplete="off"
+                                            placeholder="25000" aria-describedby="mapScaleStatus mapScaleHint">
+                                        <button type="button" id="mapScaleClear" class="map-scale-clear" aria-label="Clear scale denominator" title="Clear scale denominator" hidden>
+                                            <i class="fas fa-times" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <button type="submit" class="tool-btn">Apply</button>
+                                </div>
+                            </form>
+                            <p id="mapScaleStatus" role="status"></p>
+                            <p id="mapScaleHint">Nominal scale for on-screen navigation. Physical print scale may differ.</p>
                         </div>
                     </div>
                 </div>
